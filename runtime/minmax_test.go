@@ -25,12 +25,12 @@ func TestPreparedMinMaxBindsOrderedScalarKind(t *testing.T) {
 			ref := testType(test.typ)
 			prepared, err := prepareInstruction(ir.Instruction{Op: ir.OpMinMax, Payload: ir.MinMaxPayload{
 				Type: ref, Operator: "min", ArgCount: 2,
-			}})
+			}}, &preparedInstructionData{})
 			if err != nil {
 				t.Fatal(err)
 			}
 			table := &types.TypeTable{}
-			prepared.bindTypes(table, "test")
+			prepared.bindTypes(table, "test", newTypeResolver(table, make(map[types.TypeRef]vmType)))
 			if prepared.minMaxKind != test.kind {
 				t.Fatalf("prepared kind = %d, want %d", prepared.minMaxKind, test.kind)
 			}

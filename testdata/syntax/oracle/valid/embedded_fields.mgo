@@ -1,8 +1,24 @@
 package main
 
-type Container struct{ *Value }
-type Value struct{ Name string }
+type Container struct {
+	*Value
+}
+
+type Value struct {
+	Name string
+}
+
+type Alias = *Value
+
+func (v *Value) Get() string {
+	return v.Name
+}
 
 func main() {
-	println(Container{&Value{"go"}}.Name)
+	c := Container{&Value{"go"}}
+	type Wrapper struct {
+		Alias
+	}
+	w := Wrapper{c.Value}
+	println(c.Name, w.Name, w.Get(), Wrapper.Get(w))
 }

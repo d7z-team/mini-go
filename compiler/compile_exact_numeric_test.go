@@ -72,6 +72,13 @@ func Value() float64 {
 	}
 }
 
+func TestTypedConstantErrorInAnyArgument(t *testing.T) {
+	result, err := compileTestSource("app", "main.mgo", "package main\nfunc main(){println(int8(127)+1)}")
+	if err != nil || len(result.Diagnostics) != 1 || result.Diagnostics[0].Code != "hirgen.const.representable" {
+		t.Fatalf("overflow: %v, %v", result.Diagnostics, err)
+	}
+}
+
 func TestCompileSourceDiagnosesExactNumericTargetOverflow(t *testing.T) {
 	for _, test := range []struct {
 		name   string

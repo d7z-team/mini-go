@@ -112,19 +112,7 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 	layouts := make(map[types.TypeRef]preparedValueLayout)
 	mapPlans := make(map[types.TypeRef]*preparedMapLayout)
 	runtimeTypes := make(map[types.TypeRef]vmType)
-	typeDirectory := newRuntimeTypeDirectory(&artifact.TypeTable)
-	prepareType := func(ref types.TypeRef) vmType {
-		if typ, ok := runtimeTypes[ref]; ok {
-			return typ
-		}
-		typ, exists := typeDirectory.types[ref]
-		if !exists {
-			typ = runtimeTypeWithTable(ref, &artifact.TypeTable)
-		}
-		typ = typ.withDisplay(types.FormatWithTable(&artifact.TypeTable, ref), typ.isStandalone())
-		runtimeTypes[ref] = typ
-		return typ
-	}
+	prepareType := newTypeResolver(&artifact.TypeTable, runtimeTypes)
 	prepareTypeLayout := func(typ vmType) preparedValueLayout {
 		if layout, ok := layouts[typ.ref()]; ok {
 			return layout
@@ -576,16 +564,25 @@ func (l *loader) loadPackage(pkg ir.Package) (*executable, error) {
 	return loaded, nil
 }
 
-func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath string, prepared ...func(types.TypeRef) vmType) {
+func newTypeResolver(table *types.TypeTable, runtimeTypes map[types.TypeRef]vmType) func(types.TypeRef) vmType {
+	typeDirectory := newRuntimeTypeDirectory(table)
+	return func(ref types.TypeRef) vmType {
+		if typ, ok := runtimeTypes[ref]; ok {
+			return typ
+		}
+		typ, exists := typeDirectory.types[ref]
+		if !exists {
+			typ = runtimeTypeWithTable(ref, table)
+		}
+		typ = typ.withDisplay(types.FormatWithTable(table, ref), typ.isStandalone())
+		runtimeTypes[ref] = typ
+		return typ
+	}
+}
+
+func (inst *preparedInstruction) bindTypes(table *types.TypeTable, modulePath string, typeFor func(types.TypeRef) vmType) {
 	if inst == nil || table == nil || inst.preparedInstructionAux == nil {
 		return
-	}
-	typeFor := func(ref types.TypeRef) vmType {
-		typ := runtimeTypeWithTable(ref, table)
-		return typ.withDisplay(types.FormatWithTable(table, ref), typ.isStandalone())
-	}
-	if len(prepared) != 0 {
-		typeFor = prepared[0]
 	}
 	var ref types.TypeRef
 	switch {

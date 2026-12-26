@@ -82,30 +82,43 @@ func FuzzValueCodec(f *testing.F) {
 	f.Add(seed)
 	f.Add([]byte{0})
 	f.Add([]byte{2, 1})
+	limits := Limits{MaxMessageBytes: 1 << 20}
+	inline, err := NewSchema(nil, limits)
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		if len(data) > 1<<20 {
 			t.Skip()
 		}
-		limits := Limits{MaxMessageBytes: 1 << 20}
 		input := bytes.Clone(data)
 		values, err := DecodeValues(data, limits)
+		if _, parseErr := inline.Parse(data); (err == nil) != (parseErr == nil) {
+			t.Fatalf("inline parse = %v, decode = %v", parseErr, err)
+		}
 		if !bytes.Equal(input, data) {
 			t.Fatal("decoder modified the wire input")
 		}
 		if err != nil {
 			return
 		}
-		canonical, err := EncodeValues(values, limits)
-		if err != nil {
-			t.Fatal(err)
-		}
-		again, err := DecodeValues(canonical, limits)
-		if err != nil {
-			t.Fatalf("canonical decode = %#v, %v", again, err)
-		}
-		stable, err := EncodeValues(again, limits)
-		if err != nil || !bytes.Equal(stable, canonical) {
-			t.Fatalf("unstable canonical encoding: %v", err)
-		}
+		requireCanonicalRoundTrip(t, inline, values)
 	})
+}
+
+// Encoding sorts fields and map keys. Only canonical bytes must be stable.
+func requireCanonicalRoundTrip(t *testing.T, schema *Schema, values []Value) {
+	t.Helper()
+	canonical, err := schema.EncodeValues(values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ordered, err := canonical.Values()
+	if err != nil {
+		t.Fatal(err)
+	}
+	stable, err := schema.Encode(ordered)
+	if err != nil || !bytes.Equal(stable, canonical.data) {
+		t.Fatalf("unstable canonical encoding: %v", err)
+	}
 }

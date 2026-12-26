@@ -50,12 +50,19 @@ fn bounded_wire_mutations_preserve_decoder_state() {
     .unwrap();
     let values =
         encode_values(&[Value::new("[]uint8", Data::Bytes(vec![0, 255]))], &limits).unwrap();
+    let schema = Schema::new(&[], &limits).unwrap();
     for original in [&frame, &values] {
         for index in 0..original.len() {
             for replacement in [0, 1, 127, 128, 255] {
                 let mut mutated = original.clone();
                 mutated[index] = replacement;
-                if let Ok(decoded) = decode_values(&mutated, &limits) {
+                let decoded = decode_values(&mutated, &limits);
+                assert_eq!(
+                    decoded.is_ok(),
+                    schema.parse(&mutated, &limits).is_ok(),
+                    "{mutated:x?}"
+                );
+                if let Ok(decoded) = decoded {
                     let encoded = encode_values(&decoded, &limits).unwrap();
                     assert!(decode_values(&encoded, &limits).is_ok());
                 }
@@ -67,22 +74,43 @@ fn bounded_wire_mutations_preserve_decoder_state() {
                 }
                 let _ = FfiRequest::decode(&mutated, &limits);
                 let _ = FfiResponse::decode(&mutated, &limits);
-                assert_eq!(Frame::decode(&frame, &limits).unwrap().id, 1);
-                assert_eq!(
-                    encode_values(&decode_values(&values, &limits).unwrap(), &limits).unwrap(),
-                    values
-                );
             }
         }
     }
+    assert_eq!(Frame::decode(&frame, &limits).unwrap().id, 1);
+    assert_eq!(
+        encode_values(&decode_values(&values, &limits).unwrap(), &limits).unwrap(),
+        values
+    );
 }
 
 #[test]
 fn shared_value_wire() {
     let fixtures: Vec<Fixture> =
         serde_json::from_str(include_str!("../../../testdata/rpc/wire/values.json")).unwrap();
+    let limits = Limits::default();
+    let schema = Schema::new(&[], &limits).unwrap();
+    for typ in [
+        " int64 ",
+        "[] int64",
+        "map[string]\tint64",
+        "dynamic.\u{a0}Type",
+    ] {
+        assert!(Schema::new(&[typ.into()], &limits).is_err());
+        assert!(
+            schema
+                .encode(&[Value::new(typ, Data::Nil)], &limits)
+                .is_err()
+        );
+    }
     for fixture in fixtures {
         let wire = unhex(&fixture.hex);
+        assert_eq!(
+            schema.parse(&wire, &limits).is_err(),
+            fixture.invalid,
+            "{}",
+            fixture.name
+        );
         let decoded = decode_values(&wire, &Limits::default());
         if fixture.invalid {
             assert!(decoded.is_err(), "{}", fixture.name);

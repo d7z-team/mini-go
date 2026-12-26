@@ -1,6 +1,7 @@
 mod support;
 
 use mini_go::{
+    HostValue,
     instance::{ExecutionLimits, Instance, PollStatus},
     loader::LoadLimits,
     program::Program,
@@ -407,12 +408,19 @@ fn invalid_binary_entry_reclaims_its_argument_and_closed_start_allocates_nothing
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());
     let mut instance = Instance::new(program, ExecutionLimits::default()).unwrap();
     let idle_bytes = instance.heap_stats().live_bytes;
-    assert!(instance.start_bytes("missing", &[0, 255]).is_err());
+    assert!(
+        instance
+            .start("missing", &[HostValue::bytes([0, 255])])
+            .is_err()
+    );
     assert_eq!(instance.heap_stats().live_bytes, idle_bytes);
     instance.close().unwrap();
     let allocated = instance.heap_stats().total_allocated_bytes;
     assert_eq!(
-        instance.start_bytes("default", &[1, 2]).unwrap_err().code,
+        instance
+            .start("default", &[HostValue::bytes([1, 2])])
+            .unwrap_err()
+            .code,
         "closed"
     );
     assert_eq!(instance.heap_stats().total_allocated_bytes, allocated);

@@ -171,15 +171,7 @@ func (l *lowerer) constValue(expr ast.Expression, scope *funcScope) (*constant.V
 				return raw, typ, ok
 			}
 		}
-		value, ok := l.constInt64(raw, typ)
-		if !ok {
-			return nil, "", false
-		}
-		out, ok := foldInt64Unary(expr.Operator, value)
-		if !ok {
-			return nil, "", false
-		}
-		return constant.Scalar(strconv.FormatInt(out, 10)), typ, true
+		return nil, "", false
 	case ast.ExprBinary:
 		if !l.validateConstantArithmetic(expr, scope) {
 			return nil, "", false
@@ -228,17 +220,6 @@ func (l *lowerer) constValue(expr ast.Expression, scope *funcScope) (*constant.V
 						return nil, "", false
 					}
 					return raw, resultType, true
-				}
-			}
-		}
-		if leftValue, ok := l.constInt64(leftRaw, leftType); ok {
-			if rightValue, ok := l.constInt64(rightRaw, rightType); ok {
-				if out, ok := foldInt64Compare(expr.Operator, leftValue, rightValue); ok {
-					return out, "Bool", true
-				}
-				out, ok := foldInt64Binary(expr.Operator, leftValue, rightValue)
-				if ok {
-					return constant.Scalar(strconv.FormatInt(out, 10)), leftType, true
 				}
 			}
 		}

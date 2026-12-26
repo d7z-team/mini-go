@@ -22,7 +22,7 @@ type CallResult struct {
 // ImportFunc is the generated method adapter for a bound service or resource.
 type ImportFunc func(uint64, uint64, uint64, int64, []byte) ([]byte, string, int)
 
-func (c *Client) invokeEncoded(operation string, method Method, receiver *Resource, payload []byte, binding ImportFunc) (ffiResponse, uint64, error) {
+func (c *Client) invokeEncoded(method Method, receiver *Resource, payload []byte, binding ImportFunc) (ffiResponse, uint64, error) {
 	lease, err := c.ensureLease()
 	if err != nil {
 		return ffiResponse{}, 0, err
@@ -41,34 +41,42 @@ func (c *Client) invokeEncoded(operation string, method Method, receiver *Resour
 			return ffiResponse{}, 0, NewError("unavailable", message)
 		}
 	}
+	operation := "call_data"
+	if !method.Final {
+		operation = "call_owned"
+	}
 	response, err := callFFI(ffiRequest{Operation: operation, Lease: lease, Method: method, Receiver: receiver, Payload: payload}, c.timeoutNanoseconds)
 	return response, lease, err
 }
 
-// CallData invokes a method whose declared results contain only data.
-func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, binding ImportFunc) ([]Value, error) {
-	payload, err := c.schema.Encode(arguments)
+// Call invokes a bound method and accepts the fully decoded values.
+func (c *Client) Call(method Method, receiver *Resource, arguments []Value) ([]Value, error) {
+	result, err := c.callValues(method, receiver, arguments)
 	if err != nil {
 		return nil, err
 	}
-	response, _, err := c.invokeEncoded("call_data", method, receiver, payload, binding)
-	if err != nil {
-		return nil, err
+	if !method.Final {
+		if err := result.Accept(); err != nil {
+			return nil, err
+		}
 	}
-	encoded, err := c.schema.parseOwned(response.Payload)
-	if err != nil {
-		return nil, err
-	}
-	return encoded.Values()
+	return result.Values, nil
 }
 
-// CallOwned leaves returned resources pending until typed decoding succeeds.
-func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value, binding ImportFunc) (*CallResult, error) {
+// CallOwned leaves the result of a non-final method pending for Accept or Discard.
+func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value) (*CallResult, error) {
+	if method.Final {
+		return nil, NewError("invalid_argument", "final method has no pending result")
+	}
+	return c.callValues(method, receiver, arguments)
+}
+
+func (c *Client) callValues(method Method, receiver *Resource, arguments []Value) (*CallResult, error) {
 	encoded, err := c.schema.encodeValues(arguments)
 	if err != nil {
 		return nil, err
 	}
-	result, err := c.CallEncoded(method, receiver, encoded, true, binding)
+	result, err := c.CallEncoded(method, receiver, encoded, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -91,23 +99,26 @@ func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value,
 }
 
 // CallEncoded invokes a generated method without constructing dynamic values.
-func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *EncodedValues, owned bool, binding ImportFunc) (*CallResult, error) {
+func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *EncodedValues, binding ImportFunc) (*CallResult, error) {
 	if arguments == nil || arguments.schema != c.schema {
 		return nil, NewError("invalid_argument", "RPC argument schema mismatch")
 	}
-	operation := "call_data"
-	if owned {
-		operation = "call_owned"
-	}
-	response, lease, err := c.invokeEncoded(operation, method, receiver, arguments.data, binding)
+	response, lease, err := c.invokeEncoded(method, receiver, arguments.data, binding)
 	if err != nil {
 		return nil, err
 	}
-	result := &CallResult{client: c, lease: lease, requestID: response.RequestID, finished: !owned}
+	result := &CallResult{client: c, lease: lease, requestID: response.RequestID, finished: response.RequestID == 0}
+	if result.finished != method.Final {
+		result.Discard()
+		return nil, NewError("protocol", "RPC result ticket does not match method")
+	}
 	result.Encoded, err = c.schema.parseOwned(response.Payload)
 	if err != nil {
 		result.Discard()
 		return nil, err
+	}
+	if method.Final && len(result.Encoded.resources) != 0 {
+		return nil, NewError("protocol", "data method returned a resource")
 	}
 	c.mu.Lock()
 	if c.closed {
@@ -115,17 +126,15 @@ func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *Encod
 		result.Discard()
 		return nil, NewError("not_found", "client closed while call was pending")
 	}
-	if c.resources == nil {
+	if len(result.Encoded.resources) != 0 && c.resources == nil {
 		c.resources = make(map[resourceKey]*Resource)
 	}
 	for _, resource := range result.Encoded.resources {
-		if resource != nil {
-			key := resourceKey{resource.Epoch, resource.ObjectID, resource.TypeHash}
-			if c.resources[key] == nil {
-				resource.client = c
-				c.resources[key] = resource
-				result.owned = append(result.owned, resource)
-			}
+		key := resourceKey{resource.Epoch, resource.ObjectID, resource.TypeHash}
+		if c.resources[key] == nil {
+			resource.client = c
+			c.resources[key] = resource
+			result.owned = append(result.owned, resource)
 		}
 	}
 	c.mu.Unlock()
@@ -157,8 +166,10 @@ func (r *CallResult) Discard() error {
 	r.client.mu.Lock()
 	for _, resource := range r.owned {
 		key := resourceKey{resource.Epoch, resource.ObjectID, resource.TypeHash}
-		delete(r.client.resources, key)
-		resource.ObjectID = 0
+		if r.client.resources[key] == resource {
+			delete(r.client.resources, key)
+			resource.ObjectID = 0
+		}
 	}
 	r.client.mu.Unlock()
 	r.owned = nil

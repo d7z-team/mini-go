@@ -8,58 +8,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/constant"
 )
 
-func foldInt64Unary(operator string, value int64) (int64, bool) {
-	switch operator {
-	case "+":
-		return value, true
-	case "-":
-		return -value, true
-	case "^":
-		return ^value, true
-	default:
-		return 0, false
-	}
-}
-
-func foldInt64Binary(operator string, left, right int64) (int64, bool) {
-	switch operator {
-	case "+":
-		return left + right, true
-	case "-":
-		return left - right, true
-	case "*":
-		return left * right, true
-	case "/":
-		if right == 0 {
-			return 0, false
-		}
-		return left / right, true
-	case "%":
-		if right == 0 {
-			return 0, false
-		}
-		return left % right, true
-	case "&":
-		return left & right, true
-	case "|":
-		return left | right, true
-	case "^":
-		return left ^ right, true
-	case "<<":
-		if right < 0 {
-			return 0, false
-		}
-		return left << uint(right), true
-	case ">>":
-		if right < 0 {
-			return 0, false
-		}
-		return left >> uint(right), true
-	default:
-		return 0, false
-	}
-}
-
 func floatConstant(value float64) (*constant.Value, bool) {
 	if math.IsNaN(value) || math.IsInf(value, 0) {
 		return nil, false
@@ -126,25 +74,6 @@ func booleanConstant(value bool) *constant.Value {
 		return constant.Scalar("true")
 	}
 	return constant.Scalar("false")
-}
-
-func foldInt64Compare(operator string, left, right int64) (*constant.Value, bool) {
-	switch operator {
-	case "==":
-		return booleanConstant(left == right), true
-	case "!=":
-		return booleanConstant(left != right), true
-	case "<":
-		return booleanConstant(left < right), true
-	case "<=":
-		return booleanConstant(left <= right), true
-	case ">":
-		return booleanConstant(left > right), true
-	case ">=":
-		return booleanConstant(left >= right), true
-	default:
-		return nil, false
-	}
 }
 
 func foldExactIntegerCompare(operator, left, right string) (*constant.Value, bool) {

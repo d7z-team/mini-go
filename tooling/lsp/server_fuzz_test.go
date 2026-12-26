@@ -27,7 +27,7 @@ func FuzzProtocolServerLifecycle(f *testing.F) {
 			t.Fatal(err)
 		}
 		server := NewProtocolServer(func(context.Context, WorkspaceOptions) (Workspace, error) {
-			return Workspace{RootPath: "/workspace", ModulePath: "fuzz", Sources: set}, nil
+			return Workspace{RootPath: "/workspace", ModulePath: "fuzz", Sources: set, Documents: set}, nil
 		})
 		params := &protocol.InitializeParams{WorkspaceFoldersInitializeParams: protocol.WorkspaceFoldersInitializeParams{
 			WorkspaceFolders: protocol.NewNullable([]protocol.WorkspaceFolder{{URI: uri.File("/workspace"), Name: "workspace"}}),

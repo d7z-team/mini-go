@@ -131,7 +131,7 @@ func (v TypeView) Function() (FunctionSignature, bool) {
 
 func (v TypeView) StructFields() ([]Field, bool) {
 	if v.Table != nil {
-		if node, ok := v.Table.nodeForRef(v.Ref); ok && node.Kind == Named && len(node.Fields) != 0 {
+		if node, ok := v.Table.nodeForRef(v.Ref); ok && (node.Kind == Named || node.Kind == Instance) && len(node.Fields) != 0 {
 			return append([]Field(nil), node.Fields...), true
 		}
 	}

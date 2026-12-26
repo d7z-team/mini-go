@@ -197,7 +197,7 @@ func (c *workspaceCompiler) loadOrCompilePackage(pkg workspace.PackageHeader) (c
 	if err != nil {
 		return cache.CompiledPackage{}, cached, err
 	}
-	if compiled.Artifact.Module.Path != "" {
+	if compiled.Cached.Code().Module().Path != "" {
 		c.stats.PackagesLowered++
 	}
 	c.stats.PackagesCompiled++

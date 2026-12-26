@@ -245,7 +245,7 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	if !strings.HasPrefix(options.ContentScheme, "mini-go") || strings.Trim(options.ContentScheme, "abcdefghijklmnopqrstuvwxyz0123456789-") != "" {
 		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, "invalid content scheme")
 	}
-	loaded, err := s.loader(ctx, options)
+	loaded, err := s.loadWorkspace(ctx, options)
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, protocol.ErrRequestCancelled
@@ -256,7 +256,6 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	if err != nil {
 		return nil, jsonrpc2.NewError(jsonrpc2.InvalidParams, err.Error())
 	}
-	loaded.scheme, loaded.scripts, loaded.loose = options.ContentScheme, options.ScriptDirectories, options.Standalone
 	config := loaded.config(buildTarget)
 	engine, err := NewEngineContext(ctx, config)
 	if err != nil {
@@ -281,20 +280,32 @@ func (s *ProtocolServer) Initialize(ctx context.Context, params *protocol.Initia
 	}, nil
 }
 
+func (s *ProtocolServer) loadWorkspace(ctx context.Context, options WorkspaceOptions) (Workspace, error) {
+	loaded, err := s.loader(ctx, options)
+	if err != nil {
+		return Workspace{}, err
+	}
+	loaded.scheme, loaded.scripts, loaded.loose = options.ContentScheme, options.ScriptDirectories, options.Standalone
+	if loaded.Locations == nil && loaded.Documents != nil {
+		loaded.Locations = &workspace.SourceLocations{}
+		if err := loaded.Locations.Add(loaded.RootPath, loaded.Documents); err != nil {
+			return Workspace{}, err
+		}
+	}
+	return loaded, nil
+}
+
 func (loaded Workspace) documentURI(module, path string) DocumentURI {
 	if file, ok := loaded.Locations.File(module, path); ok && (!loaded.Local || loaded.owns(file)) {
 		return DocumentURI(uri.File(file).String())
 	}
-	if loaded.Locations != nil {
-		scheme := loaded.scheme
-		if scheme == "" {
-			scheme = "mini-go"
-		}
-		encoded := base64.RawURLEncoding.EncodeToString([]byte(module))
-		u, _ := uri.From(uri.Components{Scheme: scheme, Authority: "source", Path: "/" + encoded + "/" + path})
-		return DocumentURI(u)
+	scheme := loaded.scheme
+	if scheme == "" {
+		scheme = "mini-go"
 	}
-	return DocumentURI(uri.File(filepath.Join(loaded.RootPath, filepath.FromSlash(path))).String())
+	encoded := base64.RawURLEncoding.EncodeToString([]byte(module))
+	u, _ := uri.From(uri.Components{Scheme: scheme, Authority: "source", Path: "/" + encoded + "/" + path})
+	return DocumentURI(u)
 }
 
 func (loaded Workspace) owns(file string) bool {
@@ -576,6 +587,9 @@ func (s *ProtocolServer) applyDocument(ctx context.Context, update language.Docu
 		return s.changeContract(ctx, update)
 	}
 	pending, waiting := s.desynced[id]
+	if waiting && update.Operation == "open" && update.Version < pending.version {
+		return language.ErrVersionRollback
+	}
 	if waiting && update.Operation == "change" {
 		full := len(update.Changes) == 1 && update.Changes[0].Range == nil
 		if !full || update.Version < pending.version {
@@ -693,11 +707,10 @@ func (s *ProtocolServer) reload(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	loaded, err := s.loader(ctx, options)
+	loaded, err := s.loadWorkspace(ctx, options)
 	if err != nil {
 		return err
 	}
-	loaded.scheme, loaded.scripts, loaded.loose = options.ContentScheme, options.ScriptDirectories, options.Standalone
 	if s.input != nil {
 		engine = s.input
 	}

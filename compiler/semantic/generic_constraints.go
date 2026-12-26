@@ -334,6 +334,10 @@ func (a *analyzer) substituteType(ref types.TypeRef, bindings map[types.TypeRef]
 	node.ID = types.TypeID(prefix + "." + string(node.ID))
 	resolved := types.TypeRef{Kind: node.Kind, Node: node.ID}
 	cache[ref.Node] = resolved
+	if node.Kind == types.Instance {
+		// Embedded members belong to the original type arguments.
+		node.Fields, node.Methods = nil, nil
+	}
 	node.Tuple = append([]types.TypeRef(nil), node.Tuple...)
 	node.Fields = append([]types.Field(nil), node.Fields...)
 	node.TypeArgs = append([]types.TypeRef(nil), node.TypeArgs...)

@@ -1,0 +1,46 @@
+package main
+
+type record struct {
+	A, _, B int
+}
+
+var count int
+
+func step() int {
+	count++
+	return count
+}
+
+var global = record{step(), step(), step()}
+
+var observed = localInit()
+
+var later = seed()
+
+func seed() int {
+	return 7
+}
+
+func localInit() int {
+	var seen int
+	save := func(n int) int {
+		seen = n
+		return n
+	}
+	_ = record{0, save(later), 0}
+	return seen
+}
+
+func fail() int {
+	panic(7)
+}
+
+func main() {
+	println(count, global.A, global.B, observed)
+	local := []record{{step(), step(), step()}}
+	println(count, local[0].A, local[0].B)
+	defer func() {
+		println(recover() != nil, count)
+	}()
+	_ = record{step(), fail(), step()}
+}

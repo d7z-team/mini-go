@@ -93,3 +93,14 @@ func TestSharedSchemaWire(t *testing.T) {
 		})
 	}
 }
+
+func TestSchemaValueTypes(t *testing.T) {
+	for _, typ := range []string{" int64 ", "[] int64", "map[string]\tint64", "dynamic.\u00a0Type"} {
+		if _, err := NewSchema([]string{typ}, Limits{}); err == nil {
+			t.Fatalf("bound type %q accepted", typ)
+		}
+		if _, err := EncodeValues([]Value{{Type: typ}}, Limits{}); err == nil {
+			t.Fatalf("inline type %q accepted", typ)
+		}
+	}
+}

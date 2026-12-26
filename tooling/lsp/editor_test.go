@@ -37,7 +37,7 @@ func TestProtocolEditBursts(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- ServeProtocol(t.Context(), server, server, func(context.Context, WorkspaceOptions) (Workspace, error) {
-			return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set}, nil
+			return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set, Documents: set}, nil
 		})
 	}()
 	const file = "file:///workspace/main.mgo"
@@ -110,7 +110,7 @@ func TestExternalWriteBehindOpenBuffer(t *testing.T) {
 	server := NewProtocolServer(func(context.Context, WorkspaceOptions) (Workspace, error) {
 		loads++
 		set, err := workspace.DiscoverSourceTree(disk, ".", "app")
-		return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set, Files: disk}, err
+		return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set, Documents: set, Files: disk}, err
 	})
 	init := &protocol.InitializeParams{WorkspaceFoldersInitializeParams: protocol.WorkspaceFoldersInitializeParams{
 		WorkspaceFolders: protocol.NewNullable([]protocol.WorkspaceFolder{{URI: uri.File("/workspace")}}),
@@ -158,7 +158,7 @@ func TestCodeActionKeepsOpenVersionAndDiagnostics(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := NewProtocolServer(func(context.Context, WorkspaceOptions) (Workspace, error) {
-		return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set}, nil
+		return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set, Documents: set}, nil
 	})
 	ctx := t.Context()
 	var init protocol.InitializeParams
@@ -230,7 +230,7 @@ func TestRejectedEditResynchronizesAtLatestVersion(t *testing.T) {
 	const text = "package main\nvar current=1\n"
 	set, _ := workspace.NewTreeSourceSet("app", []workspace.TreeFile{{Path: "main.mgo", Text: text}})
 	server := NewProtocolServer(func(context.Context, WorkspaceOptions) (Workspace, error) {
-		return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set, Limits: Limits{MaxFileBytes: 64, MaxFiles: 1}}, nil
+		return Workspace{RootPath: "/workspace", ModulePath: "app", Sources: set, Documents: set, Limits: Limits{MaxFileBytes: 64, MaxFiles: 1}}, nil
 	})
 	requests := 0
 	server.notify = func(_ context.Context, method string, _ any) error {

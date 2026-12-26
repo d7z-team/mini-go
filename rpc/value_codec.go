@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 )
 
@@ -16,7 +17,7 @@ func EncodeValues(values []Value, limits Limits) ([]byte, error) {
 
 func encodeValues(values []Value, limits Limits, types map[string]uint64) ([]byte, error) {
 	limits = normalizeLimits(limits)
-	if err := validateValuesForSchema(values, limits, types != nil); err != nil {
+	if err := validateValues(values, limits, types != nil); err != nil {
 		return nil, err
 	}
 	var encoder wireEncoder
@@ -56,15 +57,12 @@ func decodeValues(payload []byte, limits Limits, types []string) ([]Value, error
 	}
 	values := make([]Value, count)
 	for index := range values {
-		values[index], err = decoder.value(0)
+		values[index], err = decoder.value(0, "")
 		if err != nil {
 			return nil, fmt.Errorf("decode RPC value %d: %w", index, err)
 		}
 	}
 	if err := decoder.Done(); err != nil {
-		return nil, err
-	}
-	if err := validateValuesForSchema(values, limits, types != nil); err != nil {
 		return nil, err
 	}
 	return values, nil
@@ -101,9 +99,7 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 	}
 	if value.Resource != nil {
 		encoder.Uint(uint64(ValueResource))
-		encoder.Uint(value.Resource.Epoch)
-		encoder.Uint(value.Resource.ObjectID)
-		encoder.String(value.Resource.TypeHash)
+		encoder.resourceRef(*value.Resource)
 		return nil
 	}
 	switch data := value.Data.(type) {
@@ -182,13 +178,78 @@ func encodeBinaryValue(encoder *wireEncoder, value Value) error {
 
 func (d *wireDecoder) valueType() (string, error) {
 	if d.types == nil {
-		return d.String()
+		typ, err := d.String()
+		if err == nil && !validTypeName(typ) {
+			return "", errors.New("invalid RPC type name")
+		}
+		return typ, err
 	}
 	slot, err := d.Uint()
 	if err != nil || slot >= uint64(len(d.types)) {
 		return "", errors.New("RPC type slot is not bound")
 	}
 	return d.types[slot], nil
+}
+
+// Both wire readers check the declared shape before allocating children.
+// The signed value is consumed here because named enums require an int32.
+type valueHeader struct {
+	typ, key, elem string
+	kind           ValueKind
+	kindStart      int
+	integer        int64
+}
+
+func (d *wireDecoder) readValueHeader(expected string, h *valueHeader) error {
+	typ, err := d.valueType()
+	if err != nil {
+		return err
+	}
+	if expected != "" && typ != expected {
+		return errors.New("RPC element type mismatch")
+	}
+	// All valid kinds have a one-byte canonical varint.
+	h.kindStart = d.offset
+	kind, err := d.byte()
+	if err != nil || kind > byte(ValueResource) {
+		return errors.New("invalid RPC value kind")
+	}
+	h.typ, h.kind = typ, ValueKind(kind)
+	if h.kind == ValueResource {
+		return nil
+	}
+	if h.kind == ValueInt {
+		h.integer, err = d.Int()
+		if err != nil {
+			return err
+		}
+	}
+	var ok bool
+	h.key, h.elem, ok = checkValueKind(typ, h.kind, h.integer)
+	if !ok {
+		return errors.New("RPC type and kind mismatch")
+	}
+	return nil
+}
+
+func (d *wireDecoder) fieldID(seen map[uint32]bool) (uint32, error) {
+	id, err := d.Uint()
+	if err != nil || id == 0 || id > math.MaxUint32 || seen[uint32(id)] {
+		return 0, errors.New("invalid RPC field ID")
+	}
+	seen[uint32(id)] = true
+	return uint32(id), nil
+}
+
+func (d *wireDecoder) valueResource(typ string, depth int) (ResourceRef, error) {
+	if depth != 0 {
+		return ResourceRef{}, errors.New("RPC resource must be top-level")
+	}
+	ref, err := d.resourceRef()
+	if err != nil || ref.TypeHash != typ || validateResourceRef(ref) != nil {
+		return ResourceRef{}, errors.New("invalid RPC resource value")
+	}
+	return ref, nil
 }
 
 type valueTreeDecoder struct {
@@ -214,102 +275,90 @@ func (d *valueTreeDecoder) count(width int) (int, error) {
 	return int(count), nil
 }
 
-func (d *valueTreeDecoder) value(depth int) (Value, error) {
+func (d *valueTreeDecoder) value(depth int, expected string) (Value, error) {
 	if depth > d.maxDepth {
 		return Value{}, fmt.Errorf("%w: depth", errValueLimit)
 	}
-	typeName, err := d.valueType()
-	if err != nil || typeName == "" {
-		return Value{}, errors.New("invalid rpc value type")
-	}
-	kind, err := d.Uint()
+	var h valueHeader
+	err := d.readValueHeader(expected, &h)
 	if err != nil {
 		return Value{}, err
 	}
-	value := Value{Type: typeName}
-	switch kind {
-	case uint64(ValueNil):
-	case uint64(ValueBool):
+	value := Value{Type: h.typ}
+	switch h.kind {
+	case ValueNil:
+	case ValueBool:
 		value.Data, err = d.Bool()
-	case uint64(ValueInt):
-		value.Data, err = d.Int()
-	case uint64(ValueUint):
+	case ValueInt:
+		value.Data = h.integer
+	case ValueUint:
 		value.Data, err = d.Uint()
-	case uint64(ValueFloat):
+	case ValueFloat:
 		value.Data, err = d.Float64()
-	case uint64(ValueComplex):
+	case ValueComplex:
 		value.Data, err = d.Complex128()
-	case uint64(ValueString):
+	case ValueString:
 		value.Data, err = d.String()
-	case uint64(ValueBytes):
+	case ValueBytes:
 		var data []byte
 		data, err = d.rawView()
 		value.Data = append([]byte{}, data...)
-	case uint64(ValueSlice):
+	case ValueSlice:
 		count, countErr := d.count(1)
 		if countErr != nil {
 			return Value{}, countErr
 		}
 		items := make([]Value, count)
 		for index := range items {
-			items[index], err = d.value(depth + 1)
+			items[index], err = d.value(depth+1, h.elem)
 			if err != nil {
 				return Value{}, err
 			}
 		}
 		value.Data = items
-	case uint64(ValueMap):
+	case ValueMap:
 		count, countErr := d.count(2)
 		if countErr != nil {
 			return Value{}, countErr
 		}
 		entries := make([]MapEntry, count)
 		for index := range entries {
-			entries[index].Key, err = d.value(depth + 1)
+			entries[index].Key, err = d.value(depth+1, h.key)
 			if err == nil {
-				entries[index].Value, err = d.value(depth + 1)
+				entries[index].Value, err = d.value(depth+1, h.elem)
 			}
 			if err != nil {
 				return Value{}, err
 			}
 		}
 		value.Data = entries
-	case uint64(ValueStruct):
+	case ValueStruct:
 		count, countErr := d.count(1)
 		if countErr != nil {
 			return Value{}, countErr
 		}
 		fields := make([]Field, count)
+		seen := make(map[uint32]bool, count)
 		for index := range fields {
-			id, readErr := d.Uint()
-			if readErr != nil || id == 0 || id > uint64(^uint32(0)) {
-				return Value{}, errors.New("invalid rpc field ID")
+			fields[index].ID, err = d.fieldID(seen)
+			if err == nil {
+				fields[index].Value, err = d.value(depth+1, "")
 			}
-			fields[index].ID = uint32(id)
-			fields[index].Value, err = d.value(depth + 1)
 			if err != nil {
 				return Value{}, err
 			}
 		}
 		value.Data = fields
-	case uint64(ValueOptional):
+	case ValueOptional:
 		if d.remaining == 0 {
 			return Value{}, fmt.Errorf("%w: optional element", errValueLimit)
 		}
 		d.remaining--
-		value.Data, err = d.value(depth + 1)
-	case uint64(ValueResource):
+		value.Data, err = d.value(depth+1, h.elem)
+	case ValueResource:
 		var ref ResourceRef
-		ref.Epoch, err = d.Uint()
-		if err == nil {
-			ref.ObjectID, err = d.Uint()
-		}
-		if err == nil {
-			ref.TypeHash, err = d.String()
-		}
+		ref, err = d.valueResource(h.typ, depth)
 		value.Resource = &ref
-	default:
-		err = errors.New("unknown rpc value kind")
 	}
 	return value, err
 }

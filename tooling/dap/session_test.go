@@ -107,7 +107,7 @@ func TestSessionLaunchBreakpointAndInspect(t *testing.T) {
 	serverDone := make(chan error, 1)
 	go func() {
 		serverDone <- NewSession(serverConn, serverConn, func(context.Context, LaunchConfig) (LaunchTarget, error) {
-			return LaunchTarget{Program: program, RootPath: workspaceRoot, ModulePath: "example", Locations: locations}, nil
+			return LaunchTarget{Program: program, RootPath: workspaceRoot, Locations: locations}, nil
 		}).Serve(context.Background())
 	}()
 	if err := clientConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -197,7 +197,7 @@ func TestSessionReportsExecutionFailure(t *testing.T) {
 	done := make(chan error, 1)
 	go func() {
 		done <- NewSession(serverConn, serverConn, func(context.Context, LaunchConfig) (LaunchTarget, error) {
-			return LaunchTarget{Program: program, RootPath: root, ModulePath: "example"}, nil
+			return LaunchTarget{Program: program, RootPath: root}, nil
 		}).Serve(context.Background())
 	}()
 	if err := clientConn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
@@ -236,13 +236,21 @@ func TestSessionFileURIPath(t *testing.T) {
 	root := t.TempDir()
 	session := NewSession(nil, nil, nil)
 	session.pathFormat = "uri"
-	session.target = LaunchTarget{RootPath: root, ModulePath: "example"}
+	set, err := workspace.NewTreeSourceSet("example", []workspace.TreeFile{{Path: "pkg/main.mgo", Text: "package pkg"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	locations := &workspace.SourceLocations{}
+	if err := locations.Add(root, set); err != nil {
+		t.Fatal(err)
+	}
+	session.target = LaunchTarget{RootPath: root, Locations: locations}
 	path := filepath.Join(root, "pkg", "main.mgo")
 	modulePath, file, err := session.sourceIdentity(protocol.Source{Path: session.clientPath(path)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if modulePath != "example/pkg" || file != "pkg/main.mgo" {
+	if modulePath != "example/pkg" || file != "pkg/main.mgo" || session.diskPath(SourceIdentity{Module: modulePath, File: file}) != path {
 		t.Fatalf("source identity = %q, %q", modulePath, file)
 	}
 }
@@ -276,7 +284,7 @@ func TestSessionKeepsCodeOnlyDebugErrorsNonterminal(t *testing.T) {
 	session := NewSession(nil, &output, nil)
 	session.initialized = true
 	session.launched = true
-	session.target = LaunchTarget{RootPath: t.TempDir(), ModulePath: "example"}
+	session.target = LaunchTarget{RootPath: t.TempDir()}
 	session.instance = instance
 	session.execution = execution
 	_, err = session.handle(context.Background(), &protocol.StackTraceRequest{
@@ -357,7 +365,7 @@ func TestNoDebugRunsThroughConfiguredStops(t *testing.T) {
 	var out bytes.Buffer
 	cleaned := 0
 	s := NewSession(nil, &out, func(context.Context, LaunchConfig) (LaunchTarget, error) {
-		return LaunchTarget{Program: program, RootPath: t.TempDir(), ModulePath: "example", Cleanup: func() error { cleaned++; return nil }}, nil
+		return LaunchTarget{Program: program, RootPath: t.TempDir(), Cleanup: func() error { cleaned++; return nil }}, nil
 	})
 	s.initialized = true
 	defer s.closeTarget()

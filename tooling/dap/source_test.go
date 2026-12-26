@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/d7z-team/mini-go/compiler/workspace"
+
 	minigoruntime "github.com/d7z-team/mini-go/runtime"
 	protocol "github.com/google/go-dap"
 )
@@ -55,7 +57,7 @@ func TestHistoricalSourceUsesPausedFrameIdentityAfterPatch(t *testing.T) {
 	session.initialized = true
 	session.instance = instance
 	session.execution = execution
-	session.target = LaunchTarget{RootPath: t.TempDir(), ModulePath: "example", Source: func(_ context.Context, id SourceIdentity) (string, error) {
+	session.target = LaunchTarget{RootPath: t.TempDir(), Source: func(_ context.Context, id SourceIdentity) (string, error) {
 		if id.ProgramHash != old.Hash() {
 			t.Fatalf("source identity: %+v", id)
 		}
@@ -87,6 +89,14 @@ func TestHistoricalSourceUsesPausedFrameIdentityAfterPatch(t *testing.T) {
 		t.Fatal("mismatched provider source accepted")
 	}
 	session.target.Source = nil
+	sources, err := workspace.NewTreeSourceSet("example", []workspace.TreeFile{{Path: "main.mgo", Text: oldText}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	session.target.Locations = &workspace.SourceLocations{}
+	if err := session.target.Locations.Add(session.target.RootPath, sources); err != nil {
+		t.Fatal(err)
+	}
 	path := filepath.Join(session.target.RootPath, "main.mgo")
 	if err := os.WriteFile(path, []byte(newText), 0o600); err != nil {
 		t.Fatal(err)

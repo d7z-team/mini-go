@@ -50,15 +50,7 @@ func (a *analyzer) compositeInfo(expr *ast.Expression) CompositeInfo {
 	case types.Map:
 		info.Key, info.Element, _ = view.Map()
 	case types.Struct:
-		fields := a.structFields(info.Type)
-		for _, field := range fields {
-			signature, isFunction := a.info.Relations.View(field.Type).Function()
-			info.Fields = append(info.Fields, CompositeField{
-				Name: field.Name, Type: field.Type, Tag: field.Tag, Embedded: field.Embedded,
-				Variadic:    isFunction && signature.Variadic,
-				PackagePath: field.PackagePath,
-			})
-		}
+		info.Fields = a.structFields(info.Type)
 		info.External = !a.visibleMember("", a.typeModule(a.resolveAlias(info.Type)))
 	}
 	return info
@@ -102,7 +94,7 @@ func (a *analyzer) analyzeCompositeElements(expr *ast.Expression, scope ScopeID)
 				}
 				if found && candidate.selection.Kind == SelectionField {
 					selection := candidate.selection
-					target = candidate.fieldType
+					target = selection.Type
 					composite.Initializers[i] = selection
 					a.info.Selections[entry.Key.NodeID] = selection
 					current := composite.Type

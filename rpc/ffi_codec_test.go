@@ -8,7 +8,7 @@ import (
 func TestFFICodecRoundTripAndCanonicalLabels(t *testing.T) {
 	method := Method{ID: "example::Service.Call", Service: "example::Service", Name: "Call", ContractHash: testContractHash}
 	request := ffiRequest{
-		Version: FFIProtocol, Operation: "call", Target: "node", Lease: 7,
+		Version: FFIProtocol, Operation: "call_owned", Target: "node", Lease: 7,
 		Contract: Contract{Protocol: ContractProtocol, Methods: []Method{method}},
 		Options:  BindOptions{AffinityKey: "account", Labels: map[string]string{"zone": "b", "role": "primary"}},
 		Method:   method, Receiver: &ResourceRef{Epoch: 3, ObjectID: 5, TypeHash: testContractHash},

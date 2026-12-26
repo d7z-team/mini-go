@@ -1,6 +1,8 @@
 package semantic
 
 import (
+	"strings"
+
 	"github.com/d7z-team/mini-go/compiler/ast"
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
@@ -47,10 +49,41 @@ func (a *analyzer) validateTypeContracts(program *ast.Program) {
 		}
 		for _, fields := range [][]ast.Field{typ.Fields, typ.Params, typ.Results} {
 			for _, field := range fields {
-				a.validateValueType(a.resolvedType(field.Type), field.Span)
+				ref := a.resolvedType(field.Type)
+				if typ.Kind == ast.TypeStruct && strings.TrimSpace(field.Name) == "" && !a.validEmbeddedFieldType(&field.Type, ref) {
+					a.addDiagnostic("semantic.struct.embed.invalid", "embedded field requires a type name or a pointer to a non-interface type name", field.Span)
+				}
+				a.validateValueType(ref, field.Span)
 			}
 		}
 	})
+}
+
+func (a *analyzer) validEmbeddedFieldType(typ *ast.TypeExpr, ref types.TypeRef) bool {
+	if typ.Kind == ast.TypePointer {
+		typ = typ.Elem
+	}
+	if typ == nil || typ.Kind != ast.TypeName && typ.Kind != ast.TypeInstance {
+		return false
+	}
+	// Only an unnamed pointer, including an alias for *T, is dereferenced.
+	ref = a.resolveAlias(ref)
+	pointer := ref.Kind == types.Pointer
+	if pointer {
+		ref, _ = a.info.Relations.View(ref).Elem()
+		ref = a.resolveAlias(ref)
+	}
+	if ref.Kind == types.Instance {
+		instance, _ := a.typeNode(ref)
+		ref = instance.Base
+	}
+	switch a.info.Relations.View(ref).Shape() {
+	case types.Invalid, types.Pointer, types.TypeParameter:
+		return false
+	case types.Interface, types.Any:
+		return !pointer
+	}
+	return true
 }
 
 func (a *analyzer) validateValueType(ref types.TypeRef, span source.Span) {

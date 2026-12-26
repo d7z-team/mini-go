@@ -5,7 +5,9 @@ func main() {
 	c <- 41
 	c <- 42
 	println(<-chan int(c))
-	println(<-(<-chan int)(c))
+	type Receive = <-chan int
+	var incoming Receive = c
+	println(<-(<-chan int)(incoming))
 	var nested <-chan <-chan int = make(chan (<-chan int))
 	println(nested == nil)
 }

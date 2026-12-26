@@ -58,27 +58,7 @@ export function runRPCWorker(
   function drive(): void {
     if (!rpc || closed) return;
     try {
-      for (const action of rpc.actions()) {
-        if (action.kind !== "providerCall") {
-          send(action);
-          continue;
-        }
-        send({
-          kind: action.kind,
-          id: action.id,
-          provider: action.provider,
-          method: action.method,
-          arguments: [],
-          encoded: action.encoded,
-          valueTypes: action.valueTypes,
-          peer: action.peer,
-          providerName: action.providerName,
-          metadata: action.metadata,
-          requestBytes: action.requestBytes,
-          ...(action.resource === undefined ? {} : { resource: action.resource }),
-          ...(action.timeoutMs === undefined ? {} : { timeoutMs: action.timeoutMs }),
-        });
-      }
+      for (const action of rpc.actions()) send(action);
       clearTimeout(flushTimer);
       flushTimer = undefined;
       if (flushRPCSocket(socket, rpc as RPCTransportOwner, outgoing))

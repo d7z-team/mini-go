@@ -2,7 +2,6 @@ package compiler
 
 import (
 	"context"
-	"errors"
 	"testing"
 
 	"github.com/d7z-team/mini-go/compiler/source"
@@ -25,44 +24,37 @@ func functionOperations(t *testing.T, function ir.Function) []ir.Instruction {
 	return operations
 }
 
-func (r compiledPackage) EncodeJSON() ([]byte, error) {
-	if !r.OK() {
-		return nil, errors.New("cannot encode artifact with diagnostics")
-	}
-	return ir.EncodeJSON(&r.Artifact)
+type testCompilation struct {
+	compiledPackage
+	Artifact ir.Artifact
 }
 
-func (r compiledPackage) Hash() (string, error) {
-	if !r.OK() {
-		return "", errors.New("cannot hash artifact with diagnostics")
+func requireArtifactHash(t *testing.T, result testCompilation) {
+	t.Helper()
+	hash, err := ir.Hash(&result.Artifact)
+	if err != nil || hash != result.Cached.Hash() {
+		t.Fatalf("artifact hash = %q, cached = %q, err = %v", hash, result.Cached.Hash(), err)
 	}
-	return ir.Hash(&r.Artifact)
 }
 
-func (r compiledPackage) Disassemble() (string, error) {
-	if !r.OK() {
-		return "", errors.New("cannot disassemble artifact with diagnostics")
-	}
-	return ir.Disassemble(&r.Artifact)
-}
-
-func compileTestPackage(pkg SourcePackage) (compiledPackage, error) {
+func compileTestPackage(pkg SourcePackage) (testCompilation, error) {
 	return compileTestPackageAtLevel(pkg, OptimizationDefault)
 }
 
-func compileTestPackageAtLevel(pkg SourcePackage, level OptimizationLevel) (compiledPackage, error) {
+func compileTestPackageAtLevel(pkg SourcePackage, level OptimizationLevel) (testCompilation, error) {
 	parsed, diagnostics, err := workspace.ParseOwnedPackageWithLimits(pkg, workspace.Limits{})
 	if err != nil {
-		return compiledPackage{}, err
+		return testCompilation{}, err
 	}
 	if len(diagnostics) != 0 {
-		return compiledPackage{Diagnostics: diagnostics}, nil
+		return testCompilation{compiledPackage: compiledPackage{Diagnostics: diagnostics}}, nil
 	}
 	c := workspaceCompiler{request: Request{Context: context.Background(), Limits: normalizeCompilerLimits(Limits{}), Optimization: level}}
-	return c.compileParsedPackage(parsed, nil)
+	result, err := c.compileParsedPackage(parsed, nil)
+	return testCompilation{compiledPackage: result, Artifact: result.Cached.Code().Copy()}, err
 }
 
-func compileTestSource(modulePath, path, source string) (compiledPackage, error) {
+func compileTestSource(modulePath, path, source string) (testCompilation, error) {
 	return compileTestPackage(SourcePackage{ModulePath: modulePath, Files: []SourceFile{{Path: path, Text: source}}})
 }
 

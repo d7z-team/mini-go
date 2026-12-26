@@ -14,6 +14,8 @@ import (
 // CommandLinePackage is the import path assigned to named source files.
 const CommandLinePackage = "command-line-arguments"
 
+const explicitNamespace = "command"
+
 // NewExplicitSourceSet builds a command-line package from named production
 // source files. The filesystem is rooted at their common directory and is read
 // only for resources selected by //go:embed.
@@ -51,8 +53,7 @@ func ExplicitPackage(tree fs.FS, module string, files []source.File, buildTarget
 	if err != nil {
 		return SourcePackage{}, err
 	}
-	pkg := SourcePackage{ID: PackageID{Namespace: "command", Path: "files"}, ModulePath: module, Files: files, SelectionTarget: normalized}
-	var patterns EmbedPatterns
+	pkg := SourcePackage{ID: PackageID{Namespace: explicitNamespace, Path: "files"}, ModulePath: module, Files: files, SelectionTarget: normalized}
 	dir := ""
 	for i, file := range files {
 		if len(file.Text) > min(remaining, limits.MaxSourceBytes) {
@@ -69,9 +70,9 @@ func ExplicitPackage(tree fs.FS, module string, files []source.File, buildTarget
 			return SourcePackage{}, fmt.Errorf("invalid explicit source file %q (expected .mgo in one directory)", file.Path)
 		}
 		dir = path.Dir(file.Path)
-		patterns = append(patterns, FileEmbedPatterns(file)...)
 		pkg.SourceCandidates = append(pkg.SourceCandidates, SourceCandidate{Path: file.Path, Selected: true})
 	}
+	patterns, inputs := pkg.embedExplicitInputs()
 	if len(patterns) > 0 {
 		if tree == nil {
 			return SourcePackage{}, errors.New("explicit source filesystem is required for //go:embed")
@@ -81,14 +82,6 @@ func ExplicitPackage(tree fs.FS, module string, files []source.File, buildTarget
 			return SourcePackage{}, err
 		}
 		remaining := limits.MaxResourceBytes
-		inputs := make(map[string]bool, len(files))
-		for _, file := range files {
-			name := path.Base(file.Path)
-			inputs[name] = true
-			if patterns.Matches(name) {
-				pkg.Resources = append(pkg.Resources, ResourceFile{Path: name, Data: []byte(file.Text), Hash: source.HashText(file.Text)})
-			}
-		}
 		err = walkEmbeddedFiles(subtree, map[string][]string{".": patterns}, func(name string) error {
 			if inputs[name] {
 				return nil
@@ -109,4 +102,25 @@ func ExplicitPackage(tree fs.FS, module string, files []source.File, buildTarget
 		}
 	}
 	return pkg, nil
+}
+
+// Named files are selected regardless of tags. They take precedence over
+// resources of the same name on disk or in a frozen snapshot.
+func (pkg *SourcePackage) embedExplicitInputs() (EmbedPatterns, map[string]bool) {
+	var patterns EmbedPatterns
+	for _, file := range pkg.Files {
+		patterns = append(patterns, FileEmbedPatterns(file)...)
+	}
+	if len(patterns) == 0 {
+		return nil, nil
+	}
+	inputs := make(map[string]bool, len(pkg.Files))
+	for _, file := range pkg.Files {
+		name := path.Base(file.Path)
+		inputs[name] = true
+		if patterns.Matches(name) {
+			pkg.Resources = append(pkg.Resources, ResourceFile{Path: name, Data: []byte(file.Text), Hash: source.HashText(file.Text)})
+		}
+	}
+	return patterns, inputs
 }

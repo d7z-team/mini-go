@@ -576,24 +576,10 @@ export class RPCClient implements RPCConnection {
     };
     try {
       const decoding = observed?.start();
+      if (!(message.encoded instanceof Uint8Array) || !Array.isArray(message.valueTypes))
+        throw new RPCStatus("protocol", "invalid RPC provider payload");
       const schema = new Schema(message.valueTypes);
-      const source = message.encoded
-        ? schema.parse(message.encoded)
-        : schema.parse(
-            schema.encode(
-              message.arguments.map((value) =>
-                value.data.kind === "localResource" && typeof value.data.value === "number"
-                  ? {
-                      type: value.type,
-                      data: {
-                        kind: "wireResource" as const,
-                        value: { epoch: 1, objectId: value.data.value, typeHash: value.type },
-                      },
-                    }
-                  : (value as import("./endpoint").RPCWireValue),
-              ),
-            ),
-          );
+      const source = schema.parse(message.encoded);
       let arguments_ = source.withResources({
         decode: (reference) =>
           this.hydrateProviderArguments([

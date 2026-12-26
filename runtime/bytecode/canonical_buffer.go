@@ -97,5 +97,5 @@ func (w *canonicalBuffer) rawExact(value json.RawMessage) {
 		w.err = errors.New("invalid package JSON")
 		return
 	}
-	w.data = append(w.data, bytes.Trim(value, " \n\t\r")...)
+	w.data = append(w.data, trimJSONSpace(value)...)
 }

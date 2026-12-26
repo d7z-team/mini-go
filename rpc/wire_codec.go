@@ -303,12 +303,15 @@ func decodeWireMethod(decoder *wireDecoder) (Method, error) {
 
 func encodeWireResource(encoder *wireEncoder, ref *ResourceRef) {
 	encoder.Bool(ref != nil)
-	if ref == nil {
-		return
+	if ref != nil {
+		encoder.resourceRef(*ref)
 	}
-	encoder.Uint(ref.Epoch)
-	encoder.Uint(ref.ObjectID)
-	encoder.String(ref.TypeHash)
+}
+
+func (e *wireEncoder) resourceRef(ref ResourceRef) {
+	e.Uint(ref.Epoch)
+	e.Uint(ref.ObjectID)
+	e.String(ref.TypeHash)
 }
 
 func decodeWireResource(decoder *wireDecoder) (*ResourceRef, error) {
@@ -316,13 +319,19 @@ func decodeWireResource(decoder *wireDecoder) (*ResourceRef, error) {
 	if err != nil || !present {
 		return nil, err
 	}
-	ref := &ResourceRef{}
-	ref.Epoch, err = decoder.Uint()
+	ref, err := decoder.resourceRef()
+	return &ref, err
+}
+
+func (d *wireDecoder) resourceRef() (ResourceRef, error) {
+	var ref ResourceRef
+	var err error
+	ref.Epoch, err = d.Uint()
 	if err == nil {
-		ref.ObjectID, err = decoder.Uint()
+		ref.ObjectID, err = d.Uint()
 	}
 	if err == nil {
-		ref.TypeHash, err = decoder.String()
+		ref.TypeHash, err = d.String()
 	}
 	return ref, err
 }

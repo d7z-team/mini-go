@@ -26,10 +26,7 @@ func (r *guestProviderResource) Invoke(ctx context.Context, method string, argum
 	if err != nil {
 		return nil, err
 	}
-	if result.Encoded != nil {
-		return result.Encoded.Values()
-	}
-	return result.Values, nil
+	return result.Encoded.Values()
 }
 
 func (r *guestProviderResource) InvokeEncoded(ctx context.Context, method string, arguments *EncodedValues) (*EncodedValues, error) {
@@ -54,11 +51,7 @@ func (r *guestProviderResource) invoke(ctx context.Context, method string, value
 	if !ok {
 		return nil, StatusError{Code: CodeNotFound, Message: "MRPC guest resource method is unavailable"}
 	}
-	result, err := provider.invoke(ctx, contractMethod, &ref, values, encoded)
-	if err == nil && encoded != nil && result.Encoded == nil {
-		result.Encoded, err = provider.schema.EncodeValues(result.Values)
-	}
-	return result, err
+	return provider.invoke(ctx, contractMethod, &ref, values, encoded)
 }
 
 func (r *guestProviderResource) Close(ctx context.Context) error {

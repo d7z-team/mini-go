@@ -2,8 +2,6 @@ package bytecode
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"iter"
@@ -259,17 +257,17 @@ func FreezePackage(artifact Artifact) (Package, error) {
 // DecodePackage owns the input bytes and validates their code once. Identity is
 // the digest of the actual payload; decoding does not re-encode it for hashing.
 func DecodePackage(encoded []byte, limits ValidationLimits) (Package, error) {
-	owned := bytes.Clone(bytes.Trim(encoded, " \n\t\r"))
-	artifact, err := decodePackagePayload(owned)
+	payload := trimJSONSpace(encoded)
+	return decodeHashedPackage(payload, sha256Hex(payload), limits)
+}
+
+func decodeHashedPackage(payload []byte, hash string, limits ValidationLimits) (Package, error) {
+	var facts packageFacts
+	artifact, err := decodeArtifact(payload, limits, &facts)
 	if err != nil {
 		return Package{}, err
 	}
-	var facts packageFacts
-	if err := validateArtifact(&artifact, limits, &facts); err != nil {
-		return Package{}, err
-	}
-	sum := sha256.Sum256(owned)
-	return ownPackage(artifact, owned, hex.EncodeToString(sum[:]), facts)
+	return ownPackage(artifact, bytes.Clone(payload), hash, facts)
 }
 
 func ownPackage(artifact Artifact, encoded []byte, hash string, facts packageFacts) (Package, error) {
@@ -466,11 +464,11 @@ func (a PackageArchive) Open(limits ValidationLimits) (Package, error) {
 		}
 		return a.frozen, nil
 	}
-	sum := sha256.Sum256(bytes.Trim(a.Artifact, " \n\t\r"))
-	if hex.EncodeToString(sum[:]) != a.ArtifactHash {
+	payload := trimJSONSpace(a.Artifact)
+	if sha256Hex(payload) != a.ArtifactHash {
 		return Package{}, errors.New("package content hash mismatch")
 	}
-	return DecodePackage(a.Artifact, limits)
+	return decodeHashedPackage(payload, a.ArtifactHash, limits)
 }
 
 func (a PackageArchive) Validate(module string, entries []Entry) error {

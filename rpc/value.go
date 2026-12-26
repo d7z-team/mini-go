@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -62,19 +63,12 @@ func cloneValue(value Value) Value {
 	return out
 }
 
-func validateValues(values []Value, limits Limits) error {
-	return validateValuesForSchema(values, limits, false)
-}
-
-func validateValuesForSchema(values []Value, limits Limits, typeSlots bool) error {
+func validateValues(values []Value, limits Limits, typeSlots bool) error {
 	bytes, elements := 0, 0
-	var validate func(Value, int) error
-	validate = func(value Value, depth int) error {
-		if value.Type == "" {
-			return errors.New("rpc value has no type")
-		}
-		if !utf8.ValidString(value.Type) {
-			return errors.New("rpc value type is not valid UTF-8")
+	var validate func(Value, int, string) error
+	validate = func(value Value, depth int, expected string) error {
+		if !validTypeName(value.Type) || expected != "" && value.Type != expected {
+			return errors.New("invalid RPC value type")
 		}
 		if depth > limits.MaxValueDepth {
 			return fmt.Errorf("%w: depth", errValueLimit)
@@ -90,40 +84,77 @@ func validateValuesForSchema(values []Value, limits Limits, typeSlots bool) erro
 			if depth != 0 {
 				return errors.New("rpc resource must be a top-level value")
 			}
-			if value.Data != nil || validateResourceRef(*value.Resource) != nil || strings.TrimSpace(value.Type) != value.Resource.TypeHash {
+			if value.Data != nil || validateResourceRef(*value.Resource) != nil || value.Type != value.Resource.TypeHash {
 				return errors.New("invalid rpc resource value")
 			}
 			return nil
 		}
-		if err := validateValueShape(value.Type, value.Data); err != nil {
-			return err
-		}
+		var kind ValueKind
+		var number int64
 		switch data := value.Data.(type) {
-		case nil, bool, int64, uint64, float64, complex128:
-			return nil
+		case nil:
+			kind = ValueNil
+		case bool:
+			kind = ValueBool
+		case int64:
+			kind, number = ValueInt, data
+		case uint64:
+			kind = ValueUint
+		case float64:
+			kind = ValueFloat
+		case complex128:
+			kind = ValueComplex
 		case string:
+			kind = ValueString
 			if !utf8.ValidString(data) {
 				return errors.New("rpc string value is not valid UTF-8")
 			}
 			bytes += len(data)
 		case []byte:
+			kind = ValueBytes
 			bytes += len(data)
 		case []Value:
+			kind = ValueSlice
+		case []MapEntry:
+			kind = ValueMap
+		case []Field:
+			kind = ValueStruct
+		case Value:
+			kind = ValueOptional
+		default:
+			return fmt.Errorf("unsupported rpc value %T", value.Data)
+		}
+		key, elem, ok := checkValueKind(value.Type, kind, number)
+		if !ok {
+			return fmt.Errorf("rpc value %s has data %T", value.Type, value.Data)
+		}
+		remaining := limits.MaxValueElements - elements
+		switch data := value.Data.(type) {
+		case []Value:
+			if len(data) > remaining {
+				return errValueLimit
+			}
 			for _, item := range data {
-				if err := validate(item, depth+1); err != nil {
+				if err := validate(item, depth+1, elem); err != nil {
 					return err
 				}
 			}
 		case []MapEntry:
+			if len(data) > remaining/2 {
+				return errValueLimit
+			}
 			for _, entry := range data {
-				if err := validate(entry.Key, depth+1); err != nil {
+				if err := validate(entry.Key, depth+1, key); err != nil {
 					return err
 				}
-				if err := validate(entry.Value, depth+1); err != nil {
+				if err := validate(entry.Value, depth+1, elem); err != nil {
 					return err
 				}
 			}
 		case []Field:
+			if len(data) > remaining {
+				return errValueLimit
+			}
 			seen := make(map[uint32]struct{}, len(data))
 			for _, field := range data {
 				if field.ID == 0 {
@@ -133,14 +164,12 @@ func validateValuesForSchema(values []Value, limits Limits, typeSlots bool) erro
 					return errors.New("duplicate rpc struct field")
 				}
 				seen[field.ID] = struct{}{}
-				if err := validate(field.Value, depth+1); err != nil {
+				if err := validate(field.Value, depth+1, ""); err != nil {
 					return err
 				}
 			}
 		case Value:
-			return validate(data, depth+1)
-		default:
-			return fmt.Errorf("unsupported rpc value %T", value.Data)
+			return validate(data, depth+1, elem)
 		}
 		if bytes > limits.MaxMessageBytes || elements > limits.MaxValueElements {
 			return fmt.Errorf("%w: size", errValueLimit)
@@ -148,82 +177,55 @@ func validateValuesForSchema(values []Value, limits Limits, typeSlots bool) erro
 		return nil
 	}
 	for _, value := range values {
-		if err := validate(value, 0); err != nil {
+		if err := validate(value, 0, ""); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func validateValueShape(typ string, data any) error {
-	typ = strings.TrimSpace(typ)
-	if data == nil && typ != "bytestring" && typ != "string" {
-		return nil
+func validTypeName(typ string) bool {
+	return typ != "" && utf8.ValidString(typ) && !strings.ContainsFunc(typ, unicode.IsSpace)
+}
+
+// checkValueKind checks a wire kind and returns the expected types of its children.
+// A named value can represent a message or a signed 32-bit enum.
+func checkValueKind(typ string, kind ValueKind, number int64) (key, elem string, ok bool) {
+	if kind == ValueNil {
+		return "", "", typ != "string" && typ != "bytestring"
 	}
-	if strings.HasPrefix(typ, "optional[") && strings.HasSuffix(typ, "]") {
-		elementType := strings.TrimSpace(typ[len("optional[") : len(typ)-1])
-		value, ok := data.(Value)
-		if !ok || strings.TrimSpace(value.Type) != elementType {
-			return fmt.Errorf("rpc value %s has data %T", typ, data)
-		}
-		return nil
-	}
-	if strings.HasPrefix(typ, "[]") {
-		if typ == "[]uint8" {
-			if _, ok := data.([]byte); ok {
-				return nil
-			}
-		} else if values, ok := data.([]Value); ok {
-			elementType := strings.TrimSpace(typ[2:])
-			for index, value := range values {
-				if strings.TrimSpace(value.Type) != elementType {
-					return fmt.Errorf("rpc value %s item %d has type %s", typ, index, value.Type)
-				}
-			}
-			return nil
-		}
-		return fmt.Errorf("rpc value %s has data %T", typ, data)
-	}
-	if strings.HasPrefix(typ, "map[") {
-		keyType, valueType, ok := rpcMapTypes(typ)
-		if entries, entriesOK := data.([]MapEntry); ok && entriesOK {
-			for index, entry := range entries {
-				if strings.TrimSpace(entry.Key.Type) != keyType || strings.TrimSpace(entry.Value.Type) != valueType {
-					return fmt.Errorf("rpc value %s entry %d has types %s and %s", typ, index, entry.Key.Type, entry.Value.Type)
-				}
-			}
-			return nil
-		}
-		return fmt.Errorf("rpc value %s has data %T", typ, data)
-	}
-	var valid bool
 	switch typ {
 	case "bool":
-		_, valid = data.(bool)
+		ok = kind == ValueBool
 	case "string":
-		_, valid = data.(string)
-	case "bytestring":
-		_, valid = data.([]byte)
+		ok = kind == ValueString
+	case "bytestring", "[]uint8":
+		ok = kind == ValueBytes
 	case "uint8", "uint16", "uint32", "uint64":
-		_, valid = data.(uint64)
+		ok = kind == ValueUint
 	case "int8", "int16", "int32", "int64":
-		_, valid = data.(int64)
+		ok = kind == ValueInt
 	case "float32", "float64":
-		_, valid = data.(float64)
+		ok = kind == ValueFloat
 	case "complex64", "complex128":
-		_, valid = data.(complex128)
+		ok = kind == ValueComplex
 	default:
-		_, valid = data.([]Field)
-		// Named MRPC values are messages or signed 32-bit enums. The exact
-		// declaration is selected by the bound schema contract.
-		if enum, ok := data.(int64); ok {
-			valid = strings.Contains(typ, ".") && enum >= -1<<31 && enum <= 1<<31-1
+		switch {
+		case strings.HasPrefix(typ, "optional["):
+			if kind == ValueOptional && len(typ) > len("optional[]") && strings.HasSuffix(typ, "]") {
+				elem, ok = typ[len("optional["):len(typ)-1], true
+			}
+		case strings.HasPrefix(typ, "[]"):
+			elem, ok = typ[2:], kind == ValueSlice && len(typ) > 2
+		case strings.HasPrefix(typ, "map["):
+			if kind == ValueMap {
+				return rpcMapTypes(typ)
+			}
+		default:
+			ok = kind == ValueStruct || kind == ValueInt && strings.Contains(typ, ".") && number >= -1<<31 && number <= 1<<31-1
 		}
 	}
-	if !valid {
-		return fmt.Errorf("rpc value %s has data %T", typ, data)
-	}
-	return nil
+	return key, elem, ok
 }
 
 func rpcMapTypes(typ string) (string, string, bool) {
@@ -235,7 +237,7 @@ func rpcMapTypes(typ string) (string, string, bool) {
 		case ']':
 			depth--
 			if depth == 0 {
-				key, value := strings.TrimSpace(typ[len("map["):index]), strings.TrimSpace(typ[index+1:])
+				key, value := typ[len("map["):index], typ[index+1:]
 				return key, value, key != "" && value != ""
 			}
 		}

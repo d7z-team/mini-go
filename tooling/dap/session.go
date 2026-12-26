@@ -28,14 +28,13 @@ type LaunchConfig struct {
 type LaunchTarget struct {
 	VirtualDependencies bool
 	// Source resolves exact historical content. Returned text is checked against SourceHash.
-	Source     func(context.Context, SourceIdentity) (string, error)
-	Locations  *workspace.SourceLocations
-	Program    *minigoruntime.Program
-	Options    minigoruntime.InstanceOptions
-	Output     OutputReader
-	RootPath   string
-	ModulePath string
-	Cleanup    func() error
+	Source    func(context.Context, SourceIdentity) (string, error)
+	Locations *workspace.SourceLocations
+	Program   *minigoruntime.Program
+	Options   minigoruntime.InstanceOptions
+	Output    OutputReader
+	RootPath  string
+	Cleanup   func() error
 }
 
 type Launcher func(context.Context, LaunchConfig) (LaunchTarget, error)

@@ -197,28 +197,27 @@ func (r Relations) Implements(source, target TypeRef) RelationResult {
 	if constraint, ok := r.View(source).Constraint(); ok {
 		// An explicit method remains available even when a constraint
 		// also contains type terms.
-		if shape, ok := r.interfaceNode(constraint); ok {
-			return r.implementsMethods(constraint, shape, true, targetNode.Methods)
+		if _, ok := r.interfaceNode(constraint); ok {
+			return r.implementsMethods(constraint, targetNode.Methods)
 		}
 	}
-	sourceNode, sourceInterface := r.interfaceNode(source)
-	if sourceInterface && sourceNode.TypeSet {
+	if node, ok := r.interfaceNode(source); ok && node.TypeSet {
 		return relationFail(RelationInterfaceTypeSet)
 	}
-	return r.implementsMethods(source, sourceNode, sourceInterface, targetNode.Methods)
+	return r.implementsMethods(source, targetNode.Methods)
 }
 
-func (r Relations) implementsMethods(source TypeRef, sourceNode TypeNode, sourceInterface bool, methods []Method) RelationResult {
+func (r Relations) implementsMethods(source TypeRef, methods []Method) RelationResult {
 	if len(methods) == 0 {
 		return relationOK()
 	}
-	available := r.methodSet(source, sourceNode, sourceInterface)
+	available := r.methodSet(source, false)
 	for _, method := range methods {
 		candidate, exists := available[methodKey(method)]
 		if !exists {
 			return relationFail(RelationMissingMethod)
 		}
-		if !r.SignatureIdentical(candidate, method.Signature).OK {
+		if !r.SignatureIdentical(candidate.Signature, method.Signature).OK {
 			return relationFail(RelationMethodSignatureMismatch)
 		}
 	}
@@ -447,11 +446,23 @@ func (r Relations) waitableInfo(ref TypeRef) (waitableInfo, bool) {
 	return waitableInfo{Direction: node.Direction, Elem: node.Elem}, true
 }
 
-func (r Relations) methodSet(source TypeRef, sourceNode TypeNode, sourceInterface bool) map[string]FunctionSignature {
-	available := map[string]FunctionSignature{}
-	if sourceInterface {
-		for _, method := range sourceNode.Methods {
-			available[methodKey(method)] = method.Signature
+// APIMethodSet includes pointer receivers on concrete types and the
+// declared methods of interfaces, matching Go's public API projection.
+func (r Relations) APIMethodSet(source TypeRef) map[string]Method {
+	if r.aliasTarget(source).Kind == Pointer {
+		return nil // The projected receiver would be a pointer to a pointer.
+	}
+	return r.methodSet(source, true)
+}
+
+func (r Relations) methodSet(source TypeRef, includePointer bool) map[string]Method {
+	available := map[string]Method{}
+	base, pointer := r.methodSetBase(source)
+	if shape, ok := r.interfaceNode(base); ok {
+		if !pointer {
+			for _, method := range shape.Methods {
+				available[methodKey(method)] = method
+			}
 		}
 		return available
 	}
@@ -460,16 +471,15 @@ func (r Relations) methodSet(source TypeRef, sourceNode TypeNode, sourceInterfac
 		pointer  bool
 		multiple bool
 	}
-	base, pointer := r.methodSetBase(source)
-	frontier := []frontierItem{{typ: base, pointer: pointer}}
+	frontier := []frontierItem{{typ: base, pointer: pointer || includePointer}}
 	type lookupKey struct {
 		typ     TypeRef
 		pointer bool
 	}
 	resolved := make(map[string]bool)
 	visited := make(map[lookupKey]bool)
-	for depth := 0; len(frontier) != 0; depth++ {
-		candidates := map[string]FunctionSignature{}
+	for len(frontier) != 0 {
+		candidates := map[string]Method{}
 		counts := map[string]int{}
 		next := []frontierItem{}
 		nextIndex := make(map[lookupKey]int)
@@ -479,18 +489,32 @@ func (r Relations) methodSet(source TypeRef, sourceNode TypeNode, sourceInterfac
 				continue
 			}
 			visited[key] = true
-			methods := r.directMethodSet(item.typ, item.pointer)
-			if shape, ok := r.interfaceNode(item.typ); ok && (depth != 0 || !item.pointer) {
+			node, _ := r.nodeForRef(item.typ)
+			methods := node.Methods
+			if shape, ok := r.interfaceNode(item.typ); ok {
 				methods = shape.Methods
 			}
 			for _, method := range methods {
 				name := methodKey(method)
-				if !resolved[name] {
-					candidates[name] = method.Signature
-					counts[name]++
-					if item.multiple {
-						counts[name]++
+				if resolved[name] {
+					continue
+				}
+				if method.Receiver.Valid() {
+					receiver, indirect := r.methodSetBase(method.Receiver)
+					if !r.Identical(receiver, item.typ).OK {
+						continue
 					}
+					// A pointer method still hides deeper declarations when
+					// the value method set cannot select it.
+					if indirect && !item.pointer {
+						counts[name] += 2
+						continue
+					}
+				}
+				candidates[name] = method
+				counts[name]++
+				if item.multiple {
+					counts[name]++
 				}
 			}
 			fields, _ := r.View(item.typ).StructFields()
@@ -532,32 +556,13 @@ func (r Relations) methodSet(source TypeRef, sourceNode TypeNode, sourceInterfac
 
 func (r Relations) methodSetBase(ref TypeRef) (TypeRef, bool) {
 	ref = r.aliasTarget(ref)
-	pointer := r.View(ref).Shape() == Pointer
+	pointer := ref.Kind == Pointer
 	if pointer {
 		if elem, ok := r.View(ref).Elem(); ok {
 			ref = r.aliasTarget(elem)
 		}
 	}
 	return ref, pointer
-}
-
-func (r Relations) directMethodSet(ref TypeRef, pointer bool) []Method {
-	ref = r.aliasTarget(ref)
-	node, ok := r.nodeForRef(ref)
-	if !ok {
-		return nil
-	}
-	out := make([]Method, 0, len(node.Methods))
-	for _, method := range node.Methods {
-		if method.Receiver.Valid() {
-			receiver, indirect := r.methodSetBase(method.Receiver)
-			if indirect && !pointer || !r.Identical(receiver, ref).OK {
-				continue
-			}
-		}
-		out = append(out, method)
-	}
-	return out
 }
 
 func (r Relations) nodeForRef(ref TypeRef) (TypeNode, bool) {

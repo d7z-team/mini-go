@@ -11,7 +11,7 @@ import (
 // finalizeMicrocode records the static scalar lane and builds executable-PC
 // blocks once. Backends consume this proof instead of reconstructing CFG and
 // primitive type information in their dispatch loops.
-func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []ir.Constant, table *types.TypeTable, prepared ...*ir.ControlFlow) error {
+func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []ir.Constant, table *types.TypeTable, flow *ir.ControlFlow) error {
 	for pc := range code.Instructions {
 		instruction := &code.Instructions[pc]
 		if instruction.Op == ir.OpExtension {
@@ -48,16 +48,6 @@ func finalizeMicrocode(code *ir.MicroCode, function *hir.Function, constants []i
 		instruction.Cost = instruction.LogicalCost()
 	}
 
-	var flow *ir.ControlFlow
-	if len(prepared) != 0 {
-		flow = prepared[0]
-	} else {
-		var err error
-		flow, err = ir.AnalyzeControlFlow(code)
-		if err != nil {
-			return err
-		}
-	}
 	code.Blocks = flow.ExecutableBlocks(code)
 	return nil
 }

@@ -9,7 +9,6 @@ import (
 
 type selectorCandidate struct {
 	selection    Selection
-	fieldType    types.TypeRef
 	ambiguous    bool
 	inaccessible bool
 }
@@ -98,32 +97,25 @@ func (a *analyzer) finalizeSelector(expr *ast.Expression, info ExprInfo) ExprInf
 	}
 	selection := candidate.selection
 	info.Object = selection.Object
-	if methodExpression {
-		selection.Kind = SelectionMethodExpression
+	info.Mode = ExprValue
+	if selection.Kind == SelectionMethod {
 		signature := selection.Signature
-		signature.Params = append([]types.TypeParam{{Type: selection.Receiver}}, signature.Params...)
+		if methodExpression {
+			selection.Kind = SelectionMethodExpression
+			signature.Params = append([]types.TypeParam{{Type: selection.Receiver}}, signature.Params...)
+			selection.Signature = signature
+		}
 		selection.Type = a.storeFunctionType(expr.NodeID, "selection", signature)
-		selection.Signature = signature
-		info.Type = selection.Type
 		info.Signature = &signature
-		info.Mode = ExprValue
-	} else if selection.Kind == SelectionMethod {
-		selection.Type = a.storeFunctionType(expr.NodeID, "selection", selection.Signature)
-		info.Type = selection.Type
-		signature := selection.Signature
-		info.Signature = &signature
-		info.Mode = ExprValue
 	} else {
-		selection.Type = candidate.fieldType
-		info.Type = candidate.fieldType
-		info.Mode = ExprValue
 		if operand.Category.Addressable() || a.info.Relations.View(operand.Type).Shape() == types.Pointer {
 			info.Category = ValueAddressable
 		}
-		if signature, ok := a.info.Relations.View(candidate.fieldType).Function(); ok {
+		if signature, ok := a.info.Relations.View(selection.Type).Function(); ok {
 			info.Signature = &signature
 		}
 	}
+	info.Type = selection.Type
 	a.info.Selections[expr.NodeID] = selection
 	return info
 }
@@ -131,7 +123,6 @@ func (a *analyzer) finalizeSelector(expr *ast.Expression, info ExprInfo) ExprInf
 func (a *analyzer) lookupSelector(receiver types.TypeRef, name string, methodExpression bool) (selectorCandidate, bool) {
 	receiver = a.resolveAlias(receiver)
 	lookupKey := func(ref types.TypeRef, indirect bool) string {
-		ref = a.resolveAlias(ref)
 		pointer := a.info.Relations.View(ref).Shape() == types.Pointer
 		if pointer {
 			ref, _ = a.info.Relations.View(ref).Elem()
@@ -154,7 +145,8 @@ func (a *analyzer) lookupSelector(receiver types.TypeRef, name string, methodExp
 	frontier := []selectorFrontier{{typ: receiver, key: lookupKey(receiver, false)}}
 	seen := make(map[string]bool)
 	for len(frontier) != 0 {
-		var candidates []selectorCandidate
+		var match selectorCandidate
+		var found bool
 		var next []selectorFrontier
 		nextIndex := make(map[string]int)
 		for _, item := range frontier {
@@ -162,17 +154,28 @@ func (a *analyzer) lookupSelector(receiver types.TypeRef, name string, methodExp
 				continue
 			}
 			seen[item.key] = true
-			direct := a.directSelectorCandidates(item, name, methodExpression)
-			if item.multiple && len(direct) != 0 {
-				return selectorCandidate{ambiguous: true}, false
+			fields := a.structFields(item.typ)
+			if direct := a.directSelectorCandidates(item, fields, name); len(direct) != 0 {
+				if found || item.multiple || len(direct) > 1 {
+					return selectorCandidate{ambiguous: true}, false
+				}
+				match, found = direct[0], true
+				// A field or pointer-only method still hides deeper methods.
+				sel := match.selection
+				if methodExpression && (sel.Kind != SelectionMethod || sel.Indirect && !item.indirect) {
+					return selectorCandidate{}, false
+				}
 			}
-			candidates = append(candidates, direct...)
-			for index, field := range a.structFields(item.typ) {
+			if found {
+				continue
+			}
+			for index, field := range fields {
 				if !field.Embedded {
 					continue
 				}
 				indirect := item.indirect || a.info.Relations.View(item.typ).Shape() == types.Pointer
-				key := lookupKey(field.Type, indirect)
+				embedded := a.resolveAlias(field.Type)
+				key := lookupKey(embedded, indirect)
 				if seen[key] {
 					continue
 				}
@@ -185,17 +188,18 @@ func (a *analyzer) lookupSelector(receiver types.TypeRef, name string, methodExp
 				nextIndex[key] = len(next)
 				path := append(append([]int(nil), item.index...), index)
 				next = append(next, selectorFrontier{
-					typ: field.Type, index: path, indirect: indirect,
+					typ: embedded, index: path, indirect: indirect,
 					multiple: item.multiple, key: key,
 				})
 			}
 		}
-		if len(candidates) == 1 {
-			candidates[0].selection.Receiver = receiver
-			return candidates[0], !candidates[0].inaccessible
-		}
-		if len(candidates) > 1 {
-			return selectorCandidate{ambiguous: true}, false
+		if found {
+			// A defined pointer permits implicit dereference for fields only.
+			if receiver.Kind == types.Named && a.info.Relations.View(receiver).Shape() == types.Pointer && match.selection.Kind == SelectionMethod {
+				return selectorCandidate{}, false
+			}
+			match.selection.Receiver = receiver
+			return match, !match.inaccessible
 		}
 		frontier = next
 	}
@@ -240,25 +244,49 @@ func (a *analyzer) resolveAlias(ref types.TypeRef) types.TypeRef {
 	}
 }
 
-func (a *analyzer) directSelectorCandidates(item selectorFrontier, name string, methodExpression bool) []selectorCandidate {
-	var out []selectorCandidate
-	if !methodExpression {
-		for index, field := range a.structFields(item.typ) {
-			if field.Name == name {
-				path := append(append([]int(nil), item.index...), index)
-				out = append(out, selectorCandidate{
-					selection:    Selection{Kind: SelectionField, Name: name, Receiver: item.typ, DeclaringReceiver: item.typ, Type: field.Type, Index: path},
-					fieldType:    field.Type,
-					inaccessible: !a.visibleMember(name, firstNonEmpty(field.PackagePath, a.typeModule(item.typ))),
-				})
+// Seal the fields and signatures used by method sets before checking
+// interface assignments. Recursive embeddings stop at the same declaration.
+func (a *analyzer) bindEmbeddedInstances() {
+	active := make(map[types.TypeRef]bool)
+	var visit func([]types.Field)
+	visit = func(fields []types.Field) {
+		for _, field := range fields {
+			if !field.Embedded {
+				continue
 			}
+			ref := a.resolveAlias(field.Type)
+			if ref.Kind == types.Pointer {
+				ref, _ = a.info.Relations.View(ref).Elem()
+				ref = a.resolveAlias(ref)
+			}
+			if ref.Kind != types.Instance {
+				continue
+			}
+			instance, ok := a.typeNode(ref)
+			if !ok || active[instance.Base] || instance.Fields != nil || instance.Methods != nil {
+				continue
+			}
+			instance.Fields = a.structFields(ref)
+			for _, generic := range a.genericReceiverMethods(ref, "") {
+				if len(a.info.GenericDecls[generic.Object]) == 0 {
+					instance.Methods = append(instance.Methods, generic.Method)
+				}
+			}
+			_ = a.info.TypeTable.Replace(instance)
+			active[instance.Base] = true
+			visit(instance.Fields)
+			delete(active, instance.Base)
 		}
 	}
-	methods := a.directMethods(item.typ, methodExpression && !item.indirect)
-	genericObjects := make(map[string]ObjectID)
-	base := a.resolveAlias(item.typ)
-	pointer := a.info.Relations.View(base).Shape() == types.Pointer
-	if pointer {
+	for _, node := range a.info.TypeTable.Nodes {
+		visit(node.Fields)
+	}
+}
+
+func (a *analyzer) genericReceiverMethods(receiver types.TypeRef, name string) []GenericMethod {
+	var methods []GenericMethod
+	base := a.resolveAlias(receiver)
+	if a.info.Relations.View(base).Shape() == types.Pointer {
 		base, _ = a.info.Relations.View(base).Elem()
 	}
 	instance, _ := a.typeNode(base)
@@ -266,34 +294,55 @@ func (a *analyzer) directSelectorCandidates(item selectorFrontier, name string, 
 		base = instance.Base
 	}
 	for _, generic := range a.info.GenericMethods {
-		if generic.Method.Name != name {
+		if name != "" && generic.Method.Name != name {
 			continue
 		}
 		owner := generic.Method.Receiver
-		methodPointer := a.info.Relations.View(owner).Shape() == types.Pointer
-		if methodPointer {
+		if a.info.Relations.View(owner).Shape() == types.Pointer {
 			owner, _ = a.info.Relations.View(owner).Elem()
 		}
 		declared, _ := a.typeNode(owner)
 		if declared.Kind == types.Instance {
 			owner = declared.Base
 		}
-		if !a.info.Relations.Identical(a.resolveAlias(base), a.resolveAlias(owner)).OK || methodExpression && !item.indirect && methodPointer && !pointer {
+		if !a.info.Relations.Identical(a.resolveAlias(base), a.resolveAlias(owner)).OK {
 			continue
 		}
-		method := generic.Method
 		if instance.Kind == types.Instance && len(instance.TypeArgs) == len(declared.TypeArgs) {
 			bindings := make(map[types.TypeRef]types.TypeRef, len(instance.TypeArgs))
 			for i, arg := range instance.TypeArgs {
 				bindings[declared.TypeArgs[i]] = arg
 			}
 			ref := a.info.Objects[generic.Object].Type
-			if resolved, ok := a.substituteType(ref, bindings, "method."+string(instance.ID), make(map[types.TypeID]types.TypeRef)); ok {
-				method.Signature, _ = a.info.Relations.View(resolved).Function()
+			prefix := "method." + string(instance.ID)
+			cache := make(map[types.TypeID]types.TypeRef)
+			bindings[types.Ref(declared)] = types.Ref(instance)
+			if resolved, ok := a.substituteType(ref, bindings, prefix, cache); ok {
+				generic.Method.Signature, _ = a.info.Relations.View(resolved).Function()
+				generic.Method.Receiver, _ = a.substituteType(generic.Method.Receiver, bindings, prefix, cache)
 			}
 		}
-		methods = append(methods, method)
-		genericObjects[method.Name] = generic.Object
+		methods = append(methods, generic)
+	}
+	return methods
+}
+
+func (a *analyzer) directSelectorCandidates(item selectorFrontier, fields []types.Field, name string) []selectorCandidate {
+	var out []selectorCandidate
+	for index, field := range fields {
+		if field.Name == name {
+			path := append(append([]int(nil), item.index...), index)
+			out = append(out, selectorCandidate{
+				selection:    Selection{Kind: SelectionField, Name: name, Receiver: item.typ, DeclaringReceiver: item.typ, Type: field.Type, Index: path},
+				inaccessible: !a.visibleMember(name, firstNonEmpty(field.PackagePath, a.typeModule(item.typ))),
+			})
+		}
+	}
+	methods := a.directMethods(item.typ)
+	var genericObject ObjectID
+	for _, generic := range a.genericReceiverMethods(item.typ, name) {
+		methods = append(methods, generic.Method)
+		genericObject = generic.Object
 	}
 	for _, method := range methods {
 		modulePath := strings.TrimSpace(method.ModulePath)
@@ -309,7 +358,7 @@ func (a *analyzer) directSelectorCandidates(item selectorFrontier, name string, 
 		}
 		out = append(out, selectorCandidate{selection: Selection{
 			Kind: SelectionMethod, Name: name, ModulePath: modulePath,
-			Object:     genericObjects[method.Name],
+			Object:     genericObject,
 			FunctionID: method.FunctionID, Receiver: item.typ, DeclaringReceiver: declaringReceiver,
 			Signature: method.Signature, Variadic: method.Signature.Variadic,
 			Interface: a.isInterface(item.typ), Indirect: item.typ.Kind != types.Pointer && method.Receiver.Kind == types.Pointer,
@@ -328,7 +377,7 @@ func (a *analyzer) structFields(ref types.TypeRef) []types.Field {
 		ref = elem
 	}
 	ref = a.resolveAlias(ref)
-	if instance, ok := a.typeNode(ref); ok && instance.Kind == types.Instance {
+	if instance, ok := a.typeNode(ref); ok && instance.Kind == types.Instance && instance.Fields == nil {
 		fields, _ := a.info.Relations.View(instance.Base).StructFields()
 		bindings, ok := a.instanceTypeBindings(instance)
 		if !ok {
@@ -349,7 +398,7 @@ func (a *analyzer) structFields(ref types.TypeRef) []types.Field {
 	return fields
 }
 
-func (a *analyzer) directMethods(ref types.TypeRef, methodExpression bool) []types.Method {
+func (a *analyzer) directMethods(ref types.TypeRef) []types.Method {
 	if constraint, ok := a.info.Relations.View(ref).Constraint(); ok {
 		if interfaceNode, interfaceOK := a.info.TypeTable.IsInterface(constraint); interfaceOK {
 			return append([]types.Method(nil), interfaceNode.Methods...)
@@ -361,9 +410,8 @@ func (a *analyzer) directMethods(ref types.TypeRef, methodExpression bool) []typ
 		}
 		return append([]types.Method(nil), interfaceNode.Methods...)
 	}
-	pointer := a.info.Relations.View(ref).Shape() == types.Pointer
 	base := ref
-	if pointer {
+	if a.info.Relations.View(ref).Shape() == types.Pointer {
 		base, _ = a.info.Relations.View(ref).Elem()
 	}
 	node, ok := a.typeNode(a.resolveAlias(base))
@@ -372,17 +420,13 @@ func (a *analyzer) directMethods(ref types.TypeRef, methodExpression bool) []typ
 	}
 	var out []types.Method
 	for _, method := range node.Methods {
-		methodPointer := a.info.Relations.View(method.Receiver).Shape() == types.Pointer
 		declaring := method.Receiver
-		if methodPointer {
+		if a.info.Relations.View(declaring).Shape() == types.Pointer {
 			declaring, _ = a.info.Relations.View(declaring).Elem()
 		}
 		// Imported method sets include promoted methods. Their receiver still
 		// belongs to the embedded field, which selector traversal must visit.
 		if declaring.Valid() && !a.info.Relations.Identical(a.resolveAlias(base), a.resolveAlias(declaring)).OK {
-			continue
-		}
-		if methodExpression && methodPointer && !pointer {
 			continue
 		}
 		out = append(out, method)
@@ -462,7 +506,7 @@ func (p *ProgramInfo) SelectorMembers(receiver types.TypeRef, prefix string, dep
 				queue = append(queue, field.Type)
 			}
 		}
-		for _, m := range a.directMethods(ref, false) {
+		for _, m := range a.directMethods(ref) {
 			names[m.Name] = true
 		}
 	}

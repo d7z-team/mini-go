@@ -36,10 +36,10 @@ func Main() int64 {
 	if !result.OK() {
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
-	if len(result.Symbols.Files) != 2 {
-		t.Fatalf("expected two symbol files, got %#v", result.Symbols.Files)
+	if files := result.Cached.CopySymbols().Files; len(files) != 2 {
+		t.Fatalf("expected two symbol files, got %#v", files)
 	}
-	data, err := result.EncodeJSON()
+	data, err := ir.EncodeJSON(&result.Artifact)
 	if err != nil {
 		t.Fatalf("EncodeJSON failed: %v", err)
 	}

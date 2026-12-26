@@ -51,6 +51,7 @@ func (l *lowerer) packageFunctionDependencies(program ast.Program) map[string]ma
 func (l *lowerer) globalInitDependencies(values []ast.Expression, functionDeps map[string]map[string]struct{}) map[string]struct{} {
 	refs := newInitReferenceSet()
 	scope := newInitDependencyScope(nil)
+	scope.packageInit = true
 	for _, value := range values {
 		l.collectExpressionInitReferences(value, scope, &refs)
 	}
@@ -113,10 +114,11 @@ func (l *lowerer) addTransitiveInitDependencies(
 }
 
 type initDependencyScope struct {
-	parent     *initDependencyScope
-	locals     map[string]string
-	constants  map[string]struct{}
-	localTypes map[string]string
+	packageInit bool
+	parent      *initDependencyScope
+	locals      map[string]string
+	constants   map[string]struct{}
+	localTypes  map[string]string
 }
 
 func newInitDependencyScope(parent *initDependencyScope) *initDependencyScope {
@@ -416,9 +418,9 @@ func (l *lowerer) collectExpressionInitReferences(expr ast.Expression, scope *in
 			l.collectExpressionInitReferences(*expr.Max, scope, refs)
 		}
 	case ast.ExprComposite:
-		literalFields := l.structLiteralFields(expr.Type, l.resolveSourceTypePtr(expr.Type, nil))
+		info, _ := l.semanticCompositeFact(expr)
 		for i, item := range expr.Items {
-			if item.Key == nil && len(literalFields) == len(expr.Items) && literalFields[i].name == "_" {
+			if scope.packageInit && item.Key == nil && len(info.Fields) == len(expr.Items) && info.Fields[i].Name == "_" {
 				continue
 			}
 			if item.Key != nil {

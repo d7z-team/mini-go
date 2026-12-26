@@ -199,12 +199,6 @@ func (walker *runtimeValueWalker) value(value vmValue) {
 				}
 				walker.value(newVMValue("Any", selected.selection))
 			}
-			for _, item := range data.Buffer[data.bufferHead:] {
-				if walker.stopped {
-					return
-				}
-				walker.value(item)
-			}
 		}
 	}
 }

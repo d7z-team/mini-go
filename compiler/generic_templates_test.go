@@ -18,7 +18,7 @@ func Identity[T any](value T) T { return value }
 	if !compiled.OK() {
 		t.Fatalf("compile generic package diagnostics: %#v", compiled.Diagnostics)
 	}
-	payload, err := cache.EncodeJSON(compiled.ExportData)
+	payload, err := cache.EncodeJSON(compiled.Cached.CopyExports())
 	if err != nil {
 		t.Fatalf("encode export data: %v", err)
 	}

@@ -482,7 +482,13 @@ impl SessionState {
                 response.lease = id;
                 discard = Some(Box::new(move || lease.closing.cancel()));
             }
-            "call" | "call_data" | "call_owned" => {
+            "call_data" | "call_owned" => {
+                if (request.operation == "call_data") != request.method.final_result {
+                    return Err(Status::new(
+                        "invalid_argument",
+                        "MRPC delivery does not match method",
+                    ));
+                }
                 let mut context = context;
                 let mut call_id = 0;
                 if self.options.observer.is_some() {
@@ -508,6 +514,9 @@ impl SessionState {
                     let LeaseValue::Routes(routes) = &lease.value else {
                         return Err(Status::new("invalid_argument", "RPC lease is a provider"));
                     };
+                    if !self.options.interceptors.is_empty() {
+                        routes.method_slot(&method)?;
+                    }
                     if let Some(&want) = routes.delivery.replies.get(&method) {
                         let header = FfiResponse::default().encode().len() - 1;
                         let grant = WriteGrant::reserve(
@@ -554,7 +563,7 @@ impl SessionState {
                         )
                         .await?;
                     context.record("handler", stage);
-                    if request.operation == "call_data"
+                    if method.final_result
                         && (result
                             .encoded
                             .as_ref()
@@ -580,7 +589,7 @@ impl SessionState {
                             .encode(&result.values, &self.options.limits)?
                     };
                     context.record("encode", stage);
-                    if request.operation == "call_owned" {
+                    if !method.final_result {
                         let slot =
                             self.result_slots.clone().try_acquire_owned().map_err(|_| {
                                 Status::exhausted("RPC pending result limit exceeded")
@@ -1002,13 +1011,18 @@ impl ffi::Session for Session {
             object_id: input.object,
             type_hash: d.receiver_hash,
         });
+        let operation = if method.final_result {
+            "call_data"
+        } else {
+            "call_owned"
+        };
         self.start_request(
             input.payload.len(),
             cancellation,
-            "call",
+            operation,
             || {
                 Ok(FfiRequest {
-                    operation: format!("call_{}", d.ownership),
+                    operation: operation.into(),
                     method,
                     receiver,
                     lease: input.lease,

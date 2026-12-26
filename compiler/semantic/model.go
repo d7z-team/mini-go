@@ -121,19 +121,10 @@ type CompositeInfo struct {
 	Shape         types.Kind
 	Key           types.TypeRef
 	Element       types.TypeRef
-	Fields        []CompositeField
+	Fields        []types.Field
 	Initializers  []Selection
 	External      bool
 	InferredArray bool
-}
-
-type CompositeField struct {
-	PackagePath string
-	Name        string
-	Type        types.TypeRef
-	Tag         types.ByteString
-	Embedded    bool
-	Variadic    bool
 }
 
 // GenericMethod is a source declaration, not a runtime method-set entry.

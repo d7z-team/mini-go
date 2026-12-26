@@ -746,7 +746,7 @@ func (c *ProcessClient) LookPath(arg0 string) (out0 string, out1 Fault, err erro
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.LookPath", Service: "std.process.v1::Process", Name: "LookPath", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.LookPath", Service: "std.process.v1::Process", Name: "LookPath", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Process.LookPath", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -794,7 +794,7 @@ func (c *ProcessClient) Environ(arg0 string) (out0 []string, out1 Fault, err err
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.Environ", Service: "std.process.v1::Process", Name: "Environ", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.Environ", Service: "std.process.v1::Process", Name: "Environ", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Process.Environ", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -850,7 +850,7 @@ func (c *ProcessClient) Pipe() (out0 Stream, out1 Stream, out2 Fault, err error)
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.Pipe", Service: "std.process.v1::Process", Name: "Pipe", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, true, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.Pipe", Service: "std.process.v1::Process", Name: "Pipe", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Process.Pipe", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -913,7 +913,7 @@ func (c *ProcessClient) Prepare() (out0 Child, out1 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.Prepare", Service: "std.process.v1::Process", Name: "Prepare", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, true, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Process.Prepare", Service: "std.process.v1::Process", Name: "Prepare", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Process.Prepare", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1279,7 +1279,7 @@ func (r *Stream) Read(arg0 int64) (out0 []uint8, out1 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Stream.Read", Service: "std.process.v1::Stream", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Stream.Read", Service: "std.process.v1::Stream", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Stream.Read", mrpcContractID, "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1341,7 +1341,7 @@ func (r *Stream) Write(arg0 []uint8) (out0 int64, out1 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Stream.Write", Service: "std.process.v1::Stream", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Stream.Write", Service: "std.process.v1::Stream", Name: "Write", ContractHash: mrpcContractID, ResourceTypeHash: "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Stream.Write", mrpcContractID, "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1383,7 +1383,7 @@ func (r *Stream) Interrupt() (err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Stream.Interrupt", Service: "std.process.v1::Stream", Name: "Interrupt", ContractHash: mrpcContractID, ResourceTypeHash: "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Stream.Interrupt", Service: "std.process.v1::Stream", Name: "Interrupt", ContractHash: mrpcContractID, ResourceTypeHash: "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Stream.Interrupt", mrpcContractID, "f55baee4ffead58dcc1a3ae410954e7b6771a75e76c30bd33179ad2984a1b0d8", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1632,7 +1632,7 @@ func (r *Child) Attach(arg0 int32, arg1 Stream) (out0 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Attach", Service: "std.process.v1::Child", Name: "Attach", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Attach", Service: "std.process.v1::Child", Name: "Attach", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Child.Attach", mrpcContractID, "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1729,7 +1729,7 @@ func (r *Child) Start(arg0 Spec, arg1 Stream, arg2 Stream, arg3 Stream) (out0 in
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Start", Service: "std.process.v1::Child", Name: "Start", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Start", Service: "std.process.v1::Child", Name: "Start", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Child.Start", mrpcContractID, "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1779,7 +1779,7 @@ func (r *Child) Wait() (out0 Status, out1 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Wait", Service: "std.process.v1::Child", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Wait", Service: "std.process.v1::Child", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Child.Wait", mrpcContractID, "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1828,7 +1828,7 @@ func (r *Child) Signal(arg0 int32) (out0 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Signal", Service: "std.process.v1::Child", Name: "Signal", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Signal", Service: "std.process.v1::Child", Name: "Signal", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Child.Signal", mrpcContractID, "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -1865,7 +1865,7 @@ func (r *Child) Release() (out0 Fault, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Release", Service: "std.process.v1::Child", Name: "Release", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "std.process.v1::Child.Release", Service: "std.process.v1::Child", Name: "Release", ContractHash: mrpcContractID, ResourceTypeHash: "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "std.process.v1::Child.Release", mrpcContractID, "31f8c7138a4857d151c71475d94040f361f834d8f176bdd2fa72a5f64f4e717f", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {

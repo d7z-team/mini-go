@@ -197,3 +197,70 @@ func TestTypedSchemaCodec(t *testing.T) {
 		}
 	}
 }
+
+func TestValueTypes(t *testing.T) {
+	for _, typ := range []string{" int64 ", "[] int64", "map[string]\tint64", "dynamic.\u00a0Type"} {
+		if _, err := NewSchema([]string{typ}).Encode(nil); err == nil {
+			t.Fatalf("bound type %q accepted", typ)
+		}
+		if _, err := NewSchema(nil).Encode([]Value{{Type: typ, Kind: "nil"}}); err == nil {
+			t.Fatalf("inline type %q accepted", typ)
+		}
+	}
+	for _, tc := range []struct {
+		typ string
+		valid bool
+	}{
+		{"int64", true},
+		{"example.Enum", true},
+		{"example.Enum[x]", true},
+		{"bool", false},
+		{"[]example.Enum", false},
+		{"optional[example.Enum]", false},
+		{"map[string]example.Enum", false},
+	} {
+		for _, types := range [][]string{nil, {tc.typ}} {
+			schema := NewSchema(types)
+			_, err := schema.Encode([]Value{{Type: tc.typ, Kind: "int", Signed: 1}})
+			if (err == nil) != tc.valid {
+				t.Fatalf("type %q, table %v, error %v", tc.typ, types, err)
+			}
+		}
+	}
+}
+
+func TestCallDelivery(t *testing.T) {
+	for _, tc := range []struct {
+		final bool
+		close bool
+		code string
+	}{
+		{true, false, ""},
+		{true, true, "not_found"},
+		{false, false, "protocol"},
+	} {
+		method := Method{ID: "test::Echo.Get", Final: tc.final}
+		c := NewClient(Contract{Methods: []Method{method}}, ClientOptions{})
+		c.lease = 1
+		args, err := c.schema.Encoder(0).Finish()
+		if err != nil {
+			t.Fatal(err)
+		}
+		result, err := c.CallEncoded(method, nil, args, func(lease, epoch, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+			data := appendWireString(nil, ffiVersion)
+			data = appendWireString(data, "")
+			data = appendWireUint(data, lease)
+			data = appendWireUint(data, 0)
+			data = appendWireMethod(data, Method{})
+			data = appendWireResource(data, nil)
+			data = appendWireBytes(data, payload)
+			data = appendWireString(data, "")
+			data = appendWireString(data, "")
+			c.closed = tc.close
+			return data, "", 0
+		})
+		if code, _ := CodeOf(err); code != tc.code || (result != nil) != (tc.code == "") {
+			t.Fatalf("delivery %+v returned %v, %v", tc, result, err)
+		}
+	}
+}

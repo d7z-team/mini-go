@@ -3,6 +3,8 @@ package compiler
 import (
 	"strings"
 	"testing"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func TestCompileLowersOperatorMethodsToCalls(t *testing.T) {
@@ -23,7 +25,7 @@ func Apply(left Value, right Value) bool {
 	if err != nil || !result.OK() {
 		t.Fatalf("compile: %v %#v", err, result.Diagnostics)
 	}
-	disassembly, err := result.Disassemble()
+	disassembly, err := ir.Disassemble(&result.Artifact)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -227,7 +227,7 @@ var Keyed = [...]int64{2: 5}
 		"Values": "Array<3, Int64>",
 		"Keyed":  "Array<3, Int64>",
 	}
-	globalNames := packageGlobalNames(result.Symbols)
+	globalNames := packageGlobalNames(result.Cached.CopySymbols())
 	for _, global := range result.Artifact.Globals {
 		name := globalNames[global.ID]
 		if typ, ok := want[name]; ok {

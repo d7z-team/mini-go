@@ -12,10 +12,19 @@ func TestValidateProgramSymbolsAcceptsBoundSidecar(t *testing.T) {
 		t.Fatalf("ValidateProgramSymbols failed: %v", err)
 	}
 
-	imageHash := image.Hash
-	symbols.Packages[image.Root] = PackageSymbols{}
-	if image.Hash != imageHash {
-		t.Fatal("symbol mutation changed execution image identity")
+	encoded, err := EncodeProgramSymbols(&symbols)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sidecar struct {
+		Packages map[string]json.RawMessage `json:"packages"`
+	}
+	if err := json.Unmarshal(encoded, &sidecar); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := HashPackageSymbols(symbols.Packages[image.Root])
+	if err != nil || hash != sha256Hex(sidecar.Packages[image.Root]) {
+		t.Fatalf("package symbols differ from sidecar: hash=%s, err=%v", hash, err)
 	}
 }
 

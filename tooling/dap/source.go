@@ -47,14 +47,8 @@ func (s *Session) clientPath(path string) string {
 }
 
 func (s *Session) diskPath(id SourceIdentity) string {
-	if s.target.Locations != nil {
-		path, _ := s.target.Locations.File(id.Module, id.File)
-		return path
-	}
-	if id.Module == s.target.ModulePath && filepath.IsLocal(id.File) {
-		return filepath.Join(s.target.RootPath, id.File)
-	}
-	return ""
+	path, _ := s.target.Locations.File(id.Module, id.File)
+	return path
 }
 
 // Source columns are zero-based byte offsets. DAP uses UTF-16 code units.
@@ -185,20 +179,9 @@ func (s *Session) sourceIdentity(source protocol.Source) (string, string, error)
 	if !filepath.IsAbs(path) {
 		path = filepath.Join(s.target.RootPath, path)
 	}
-	if s.target.Locations != nil {
-		if location, ok := s.target.Locations.Identity(path); ok {
-			return location.ModulePath, location.Path, nil
-		}
+	location, ok := s.target.Locations.Identity(path)
+	if !ok {
 		return "", "", errors.New("breakpoint source is not registered")
 	}
-	relative, err := filepath.Rel(s.target.RootPath, path)
-	if err != nil || !filepath.IsLocal(relative) {
-		return "", "", errors.New("breakpoint source is outside the workspace")
-	}
-	dir := filepath.ToSlash(filepath.Dir(relative))
-	modulePath := s.target.ModulePath
-	if dir != "." {
-		modulePath += "/" + dir
-	}
-	return modulePath, filepath.ToSlash(relative), nil
+	return location.ModulePath, location.Path, nil
 }

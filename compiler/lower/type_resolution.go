@@ -10,63 +10,6 @@ import (
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
-func (l *lowerer) compositeKind(expr ast.Expression) string {
-	if info, ok := l.semanticCompositeFact(expr); ok {
-		switch info.Shape {
-		case types.Array, types.Slice:
-			return "array"
-		case types.Map:
-			return "map"
-		case types.Struct:
-			return "struct"
-		}
-	}
-	typ := l.resolveSourceTypePtr(expr.Type, nil)
-	if expr.Type != nil {
-		switch expr.Type.Kind {
-		case ast.TypeArray, ast.TypeSlice:
-			return "array"
-		case ast.TypeMap:
-			return "map"
-		case ast.TypeStruct:
-			return "struct"
-		}
-	}
-	if view, ok := l.typeView(typ); ok {
-		switch view.Shape() {
-		case types.Array, types.Slice:
-			return "array"
-		case types.Map:
-			return "map"
-		case types.Struct:
-			return "struct"
-		}
-	}
-	if decl, ok := l.typeDecls[typ]; ok {
-		switch decl.Kind {
-		case ast.TypeArray, ast.TypeSlice:
-			return "array"
-		case ast.TypeMap:
-			return "map"
-		case ast.TypeStruct:
-			return "struct"
-		}
-	}
-	if len(expr.Items) != 0 {
-		allIdentKeys := true
-		for _, entry := range expr.Items {
-			if entry.Key == nil || entry.Key.Kind != ast.ExprIdent {
-				allIdentKeys = false
-				break
-			}
-		}
-		if allIdentKeys {
-			return "struct"
-		}
-	}
-	return ""
-}
-
 func (l *lowerer) rangeKind(expr ast.Expression, scope *funcScope) string {
 	typ := l.expressionType(expr, scope)
 	if _, _, ok := l.mapKeyValueTypes(typ); ok {

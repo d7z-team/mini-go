@@ -169,6 +169,7 @@ func TestManagedWaitableRetainsBufferedStringAcrossCollection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	before := module.vm.heap.stats().occupiedBytes
 	if ok, err := waitableTrySendValue(module, channel, newVMValue("String", "payload")); err != nil || !ok {
 		t.Fatalf("send = %v, %v", ok, err)
 	}
@@ -178,6 +179,58 @@ func TestManagedWaitableRetainsBufferedStringAcrossCollection(t *testing.T) {
 	value, ok, _, err := waitableTryRecvValue(module, channel)
 	if err != nil || !ok || value.materializedData() != "payload" {
 		t.Fatalf("receive = %#v, %v, %v", value, ok, err)
+	}
+	view, err := waitableValueData(module, channel)
+	if err != nil {
+		t.Fatal(err)
+	}
+	backing, _, _, _, _, err := view.managed.readState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	slot := make([]byte, view.managed.layout.Stride)
+	if err := module.vm.heap.read(backing, 0, slot); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range slot {
+		if b != 0 {
+			t.Fatalf("consumed slot retained %x", slot)
+		}
+	}
+	if _, err := module.vm.heap.collect([]guestRef{channel.ref}, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := module.vm.heap.stats().occupiedBytes; got != before {
+		t.Fatalf("retained %d bytes, want %d", got, before)
+	}
+}
+
+func TestImportClosedWaitableDrainsBufferedValues(t *testing.T) {
+	src, dst := newManagedValueTestModule(), newManagedValueTestModule()
+	ch, err := makeWaitableValue(src, "Waitable<Int>", newVMValue("Int", int64(1)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sent, err := waitableTrySendValue(src, ch, newVMValue("Int", int64(42))); !sent || err != nil {
+		t.Fatalf("send: %v, %v", sent, err)
+	}
+	if err := waitableCloseValue(src, ch); err != nil {
+		t.Fatal(err)
+	}
+	resource, err := waitableValueData(src, ch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := dst.importDetachedValue(newVMValue(ch.Type, resource), map[uintptr]guestRef{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	value, ok, _, err := waitableTryRecvValue(dst, imported)
+	if !ok || err != nil || value.materializedData() != int64(42) {
+		t.Fatalf("buffered value: %v, %v, %v", value, ok, err)
+	}
+	if _, ok, closed, err := waitableTryRecvValue(dst, imported); ok || !closed || err != nil {
+		t.Fatalf("drained: ok=%v closed=%v err=%v", ok, closed, err)
 	}
 }
 

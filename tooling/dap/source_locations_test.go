@@ -40,7 +40,7 @@ func TestGenericMethodBreakpointUsesDeclarationSource(t *testing.T) {
 	var output bytes.Buffer
 	session := NewSession(nil, &output, nil)
 	session.initialized, session.instance, session.execution = true, instance, execution
-	session.target = LaunchTarget{RootPath: t.TempDir(), ModulePath: "example"}
+	session.target = LaunchTarget{RootPath: t.TempDir()}
 	_, err = session.handle(t.Context(), &protocol.StackTraceRequest{Request: request(1, "stackTrace"), Arguments: protocol.StackTraceArguments{ThreadId: int(snapshot.Frames[0].ThreadID)}})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ func TestBreakpointUsesRegisteredLibraryIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session := &Session{target: LaunchTarget{RootPath: app, ModulePath: "app", Locations: loaded.Locations}}
+	session := &Session{target: LaunchTarget{RootPath: app, Locations: loaded.Locations}}
 	module, file, err := session.sourceIdentity(protocol.Source{Path: filename})
 	if err != nil || module != "rules" || file != "value.mgo" {
 		t.Fatalf("identity: %q %q %v", module, file, err)

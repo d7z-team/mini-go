@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -20,7 +19,7 @@ func TestHashMatchesEncodedPackageSHA256(t *testing.T) {
 
 	payload, err := EncodeJSON(&artifact)
 	if err != nil {
-		t.Fatalf("CanonicalJSON failed: %v", err)
+		t.Fatal(err)
 	}
 	sum := sha256.Sum256(payload)
 	want := hex.EncodeToString(sum[:])
@@ -41,12 +40,11 @@ func TestHashMatchesEncodedPackageSHA256(t *testing.T) {
 }
 
 func TestMarshalPayloadUsesArtifactStringPolicy(t *testing.T) {
-	payload, err := MarshalPayload(OperatorPayload{Operator: ">"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(payload) != `{"operator":">"}` {
-		t.Fatalf("payload = %s", payload)
+	for _, value := range []any{OperatorPayload{Operator: ">"}, map[string]string{"operator": ">"}} {
+		payload, err := MarshalPayload(value)
+		if err != nil || string(payload) != `{"operator":">"}` {
+			t.Fatalf("%T payload = %s, err = %v", value, payload, err)
+		}
 	}
 }
 
@@ -332,53 +330,18 @@ func TestValidationLimitCode(t *testing.T) {
 	}
 }
 
-func TestDecodeJSONRejectsUnknownArtifactField(t *testing.T) {
-	data := []byte(fmt.Sprintf(`{
-		"format":"mini-go-ir",
-		"version":%d,
-		"opcode_set":%q,
-		"module":{"path":"example/module","package":"main"},
-		"type_table":{"nodes":[]},
-		"functions":[{"id":"fn.main","signature":{"params":[],"results":[]}}],
-		"extra":true
-	}`, CurrentVersion, OpcodeSet))
-
-	_, err := DecodeJSON(data)
-	if err == nil || !strings.Contains(err.Error(), "unknown field") {
-		t.Fatalf("expected unknown field error, got %v", err)
+func TestWireEnvelopeRejectsUnknownFieldsAndTrailingValues(t *testing.T) {
+	for _, raw := range []string{`{"extra":true}`, `{"packages":{"pkg":{"extra":true}}}`, `{} {}`} {
+		if _, err := ReadExecutionImage(strings.NewReader(raw), 128); err == nil {
+			t.Fatalf("invalid image accepted: %s", raw)
+		}
 	}
-}
-
-func TestDecodeJSONRejectsUnknownPayloadField(t *testing.T) {
-	instructions, err := json.Marshal(InstructionSection{{Op: OpZero}, {Op: OpReturn, Operands: 1}})
+	artifact := NewArtifact("example/module", "main")
+	data, err := EncodeJSON(&artifact)
 	if err != nil {
 		t.Fatal(err)
 	}
-	operands, err := json.Marshal(OperandSection{{Outputs: []uint32{0}}, {Inputs: []Operand{{Kind: OperandSlot}}, Release: []uint32{0}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := []byte(fmt.Sprintf(`{
-		"format":"mini-go-ir",
-		"version":%d,
-		"opcode_set":%q,
-		"module":{"path":"example/module","package":"main"},
-		"type_table":{"nodes":[]},
-		"constants":[{"id":"c.answer","type":{"kind":3,"primitive":7},"value":42}],
-		"functions":[{
-			"id":"fn.main",
-			"signature":{"params":[],"results":[{"kind":3,"primitive":7}]},
-			"code":{
-				"types":[{"kind":3,"primitive":7}],
-				"instructions":%s,
-				"descriptors":{"const":[{"constant":"c.answer","extra":true}],"return":[{"result_count":1}]},
-				"operands":%s
-			}
-		}]
-	}`, CurrentVersion, OpcodeSet, instructions, operands))
-
-	_, err = DecodeJSON(data)
-	if err == nil || !strings.Contains(err.Error(), "unknown field") {
-		t.Fatalf("expected unknown payload field error, got %v", err)
+	if _, err := DecodeJSON(append(data, []byte(" true")...)); err == nil {
+		t.Fatal("expected trailing value error")
 	}
 }

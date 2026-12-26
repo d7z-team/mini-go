@@ -4,12 +4,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 )
 
 // Symbol-relevant shape is shared by package and image sidecar checks.
 type packageSymbolLayout struct {
-	globals   []string
+	globals   map[string]bool
 	functions map[string]functionSymbolLayout
 }
 
@@ -18,6 +20,18 @@ type packageSymbolLayout struct {
 type SymbolLayout struct {
 	module, hash string
 	shape        packageSymbolLayout
+}
+
+// Retain selects the source symbols for the linked package, preserving
+// their source order. The caller supplies an owned copy of the symbols.
+func (layout SymbolLayout) Retain(symbols PackageSymbols) PackageSymbols {
+	symbols.Globals = slices.DeleteFunc(symbols.Globals, func(g GlobalSymbol) bool { return !layout.shape.globals[g.ID] })
+	symbols.Functions = slices.DeleteFunc(symbols.Functions, func(f FunctionSymbols) bool {
+		_, found := layout.shape.functions[f.ID]
+		return !found
+	})
+	symbols.CodeHash = layout.hash
+	return symbols
 }
 
 func (layout SymbolLayout) Validate(symbols *PackageSymbols) error {
@@ -37,11 +51,13 @@ type functionSymbolLayout struct {
 
 func packageSymbolLayoutFor(artifact *Artifact, validated bool) (packageSymbolLayout, error) {
 	layout := packageSymbolLayout{
-		globals:   make([]string, len(artifact.Globals)),
 		functions: make(map[string]functionSymbolLayout, len(artifact.Functions)),
 	}
-	for i, global := range artifact.Globals {
-		layout.globals[i] = global.ID
+	if len(artifact.Globals) > 0 {
+		layout.globals = make(map[string]bool, len(artifact.Globals))
+		for _, global := range artifact.Globals {
+			layout.globals[global.ID] = true
+		}
 	}
 	for _, function := range artifact.Functions {
 		if function.Code == nil {
@@ -181,26 +197,20 @@ func validatePackageSymbolLayout(module, codeHash string, layout packageSymbolLa
 	if err != nil {
 		return err
 	}
-	globals := make(map[string]struct{}, len(layout.globals))
-	for _, global := range layout.globals {
-		globals[global] = struct{}{}
-	}
-	if len(symbols.Globals) != len(globals) {
+	if len(symbols.Globals) != len(layout.globals) {
 		return errors.New("global symbol count mismatch")
 	}
+	globals := maps.Clone(layout.globals)
 	for index, global := range symbols.Globals {
-		if _, ok := globals[global.ID]; !ok || strings.TrimSpace(global.Name) == "" {
+		if !globals[global.ID] || strings.TrimSpace(global.Name) == "" {
 			return fmt.Errorf("invalid global symbol %d", index)
 		}
 		delete(globals, global.ID)
 	}
-	functions := make(map[string]functionSymbolLayout, len(layout.functions))
-	for id, function := range layout.functions {
-		functions[id] = function
-	}
-	if len(symbols.Functions) != len(functions) {
+	if len(symbols.Functions) != len(layout.functions) {
 		return errors.New("function symbol count mismatch")
 	}
+	functions := maps.Clone(layout.functions)
 	for index := range symbols.Functions {
 		function := &symbols.Functions[index]
 		code, ok := functions[function.ID]

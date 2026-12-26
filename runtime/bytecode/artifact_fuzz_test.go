@@ -23,8 +23,8 @@ func FuzzArtifactJSONRoundTrip(f *testing.F) {
 		f.Fatal(err)
 	}
 	f.Add(codeJSON)
-	f.Add([]byte(`{}`))
-	f.Add([]byte(`{"format":"mini-go-ir"}`))
+	f.Add([]byte(`"AA=="`))
+	f.Add(append(valid, ' ', '0'))
 	f.Add([]byte{0, 1, 2, 3})
 
 	f.Fuzz(func(t *testing.T, data []byte) {

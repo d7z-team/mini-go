@@ -80,11 +80,16 @@ func run() error {
 
 ### 源码与编译选项
 
-从磁盘加载项目时，将返回的 `Directory.Sources` 传给 `Config.Sources`。源码变化后重新加载。
+从磁盘加载时，将 `Directory.Sources` 传给 `Config.Sources`。磁盘内容变化后重新加载。
 
-- `workspace.LoadSources(ctx, root, module, nil)` 按默认读入预算创建快照，包含源码与 `//go:embed` 匹配的资源。
-- 可信本地项目可用 `workspace.IndexSources(ctx, root, module, nil, opts)` 按需读取。用 [IndexOptions](compiler/workspace/directory.go) 选择构建目标和入口。使用期间保持文件系统不变。
-- 内存源码用 `SourcePackage.Resources` 提供嵌入文件。`ResourceFile.Path` 相对于包目录，例如[嵌入配置示例](examples/embed/config.mgo)中的 `config.json`。
+| 输入 | 选择方式 |
+| --- | --- |
+| 目录快照 | `workspace.LoadSources` 按读入预算保存源码和 `//go:embed` 匹配的资源 |
+| 可信本地目录 | `workspace.IndexSources` 根据[构建目标与入口](compiler/workspace/directory.go)按需读取，使用期间保持文件系统不变 |
+| 内存包 | 用 `SourcePackage.Resources` 提供嵌入文件，路径相对于包目录，例如 [config.json](examples/embed/config.mgo) |
+| 指定文件 | `workspace.NewExplicitSourceSet` 接受同一目录下的文件名，忽略构建标签。嵌入这些文件时使用传入的源码 |
+
+连续编辑时，将上次返回的视图传给 [`workspace.Overlay`](compiler/workspace/overlay.go)。`SourceChange.Path` 相对于所属源码根，父包的 `//go:embed` 也能读到编辑后的内容。
 
 `Config.Limits` 默认限制每个构建图最多 512 个包、4096 个文件、32 MiB 源码、16 MiB 嵌入资源，单个源码文件最多 4 MiB。
 CLI、LSP 和 DAP 使用 `compiler.LocalLimits()` 放开这些容量限制。两种策略都限制语法深度、解析工作量与每包泛型特化次数（默认 25,000 次）。
@@ -156,7 +161,7 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 | --- | --- |
 | `Instance.Call` / `Start` | 调用命名入口 |
 | `Instance.CallEntry` / `StartEntry` | 调用默认入口 |
-| `Instance.CallMain` / `StartMain` | 运行 `main`，返回时停止其他任务并关闭实例 |
+| `Instance.CallMain` / `StartMain` | 运行 `main`，在 `main` 结束时停止其他任务并关闭实例 |
 | `Execution.Wait(ctx)` | 推进执行并等待入口结果。入口运行时取消 ctx 会请求取消执行 |
 | `Execution.WaitScope(ctx)` / `ScopeDone()` | 等待整个 scope 结束。取消 ctx 只结束本次等待 |
 | `Execution.Cancel` | 取消整个 scope |
@@ -206,11 +211,10 @@ func runApp(ctx context.Context, sources workspace.SourceSet, extensions extensi
 
 ### 加载与关闭
 
-`Config.LoadOptions` 和 `LoadExecutionImageWithOptions` 可配置镜像加载预算。
-默认全镜像包体 64 MiB、512 个依赖，每包最多 10 万类型、10 万函数、100 万条指令，全图最多 400 万条指令。
+`Config.LoadOptions` 和 `LoadExecutionImageWithOptions` 可配置[镜像加载预算](runtime/load_options.go)。
+默认包体合计最多 64 MiB、512 个依赖，每包最多 10 万类型、10 万函数、100 万条指令，全图最多 400 万条指令。
 `run`、`test` 和 DAP 会按本次编译的镜像大小和依赖数设置加载额度，显式设置的上限优先。
-从流读取使用 `bytecode.ReadJSONWithInputLimit`、`ReadExecutionImage` 或 `ReadProgramSymbols`，
-原始输入默认限额为 64 MiB。压缩流应在压缩数据入口限流，并将解压流传给这些读取 API。
+从流读取[镜像、符号或单包](#导出执行镜像)时，原始输入默认限额为 64 MiB。压缩流应在压缩数据入口限流，再将解压流传给读取 API。
 
 需要让后台工作自然结束时，先停止提交新调用和补丁，等入口完成后用 `Execution.WaitScope(ctx)` 等待派生任务。
 `Instance.Shutdown(ctx)` 会停止接收新工作、取消仍在运行的 scope 并等待清理。超时只结束本次等待，可再次调用。
@@ -253,8 +257,8 @@ _, err = instance.CallMain(ctx)
 return err
 ```
 
-用 `host.DefaultOptions.Capabilities` 选择本地标准服务，`Providers` 追加自定义服务。Host 只声明本地服务提供的能力。
-本地绑定返回 `unimplemented` 时，`host.New` 和 `host.NewDefault` 才会尝试 `Fallback`。
+用 `host.DefaultOptions.Capabilities` 选择本地标准服务，`Providers` 追加自定义服务，`Exec` 单独启用进程服务。Host 只声明本地服务提供的能力。
+仅当本地绑定返回 `unimplemented` 时，`host.New` 和 `host.NewDefault` 才尝试 `Fallback`。已绑定的调用失败时，错误直接返回调用方。
 
 省略 `FallbackContracts` 时，Go 宿主允许时钟和进程以外的服务回退。显式设置后，仅允许列表中精确匹配的契约方法回退，空列表禁用回退。
 下面的配置允许远端授时和进程服务。若还需要其他业务服务，请一并列出其生成契约。
@@ -330,8 +334,7 @@ func main() {
 }
 ```
 
-即使指定 `-rpc` 也优先绑定本地进程服务。已绑定的执行请求失败时不会改在远端重试。
-Go 嵌入可用 `host.New` 注入自定义 Provider。
+即使指定 `-rpc`，CLI 也优先绑定本地进程服务。Go 嵌入可用 `host.New` 注入自定义 Provider。
 [本地配置](stdlib/host/exec/provider.go)中，`Exec.Directory` 默认沿用 `DefaultOptions.Directory`，`Exec.Environ` 独立配置。
 
 - `Programs` 为 nil 时允许任意程序和工作目录。传入绝对路径列表可限定程序，并将工作目录限制在 `Directory` 及其子目录。空列表仅开放管道。
@@ -369,8 +372,8 @@ program = nextProgram
 ```
 
 准备阶段会以 `type_shape_changed` 拒绝已有命名结构的字段变更，当前程序可继续运行。提交须在安全点进行，且基准版本保持不变。
-执行版本在启动时确定，同一次执行中的调用帧、后续命名调用、defer 和闭包都沿用该版本。
-新执行使用新版本。标识和类型均相同的全局变量保留原值，新增或类型变化的变量使用新存储。
+正在执行的调用、派生任务、defer 和已有闭包沿用原版本。补丁提交后启动的入口使用新版本。
+标识和类型均相同的全局变量保留原值，新增或类型变化的变量使用新存储。
 `ComparePrograms` 和 `plan.Inspect` 可查看候选差异，`RevisionRetention` 和 `RevisionRoots` 可诊断旧版本的引用。RPC provider 替换见 [RPC 服务替换与关闭](RPC.md#服务替换与关闭)。
 
 ## CLI
@@ -459,7 +462,7 @@ mini-go -C testdata/asm/source asm generate -module example.org/fast \
 
 ### Go 处理器
 
-将 `SumU32Spec` 和处理器组成 [`runtime.InstructionBinding`](integrations/instructions_test.go)，用 [`extension.Set`](#标准库与第三方扩展) 或 `runtime.NewInstructionSet` 组装后传给 `runtime.InstanceOptions.Instructions`。
+将 `SumU32Spec` 和处理器组成 [`runtime.InstructionBinding`](runtime/instructions.go)，用 [`extension.Set`](#标准库与第三方扩展) 或 `runtime.NewInstructionSet` 组装后传给 `runtime.InstanceOptions.Instructions`。见[完整示例](integrations/instructions_test.go)。
 
 用 `bytecode.ParseExtensions` 解析 `vm/asm/ops#find_byte@1` 这样的完整键。`LoadOptions.DisabledExtensions` 和 `InstanceOptions.DisabledExtensions` 任一项都可禁用指令。热更新沿用实例策略，重新应用新程序的加载策略。
 
@@ -491,8 +494,15 @@ mini-go -C testdata/debug/source build -O 2 -module sample -entry default=Answer
 `-code-mode` 默认为 `fixed`，需要[热更新](#热更新)时选 `reloadable`。
 各输出路径必须不同，已有输出须为普通文件。
 
-Go 嵌入方可直接调用 `(*compiler.Compiler).PrepareContext`，检查 `Checked.OK()`，然后分别用
-`bytecode.EncodeExecutionImage` 和 `bytecode.EncodeProgramSymbols` 编码结果。
+Go 嵌入方调用 `(*compiler.Compiler).PrepareContext`，确认 `Checked.OK()` 后，按用途选择 [bytecode](runtime/bytecode/) 接口。
+
+| 对象 | 编码 | 从流读取 |
+| --- | --- | --- |
+| 完整执行镜像 | `EncodeExecutionImage` | `ReadExecutionImage` |
+| 独立调试符号 | `EncodeProgramSymbols` | `ReadProgramSymbols` |
+| 单包的 Base64 JSON 字符串 | `EncodeJSON` | `ReadJSON` 或 `ReadJSONWithInputLimit` |
+
+内存中的单包用 `DecodeJSON` 解码。查看展开的诊断对象用 `CanonicalJSON`。
 
 Rust 的 `Program::load` 和 TypeScript 的 `createRuntime` 加载构建好的镜像。离线浏览器应用应随应用交付这些镜像。
 用 [Rust 调试器](playground/runtime-rust/USAGE.md#调试预编译程序)的 `mini-go-tools dap` 加载镜像、可选符号与源码映射。
@@ -542,6 +552,9 @@ mini-go cache clean
 - `excludeDirectories` 排除整棵目录树。`projectDirectories` 是路径数组，如 `["cases"]`，父项目只索引该目录的直属文件。子项目由客户端分别启动服务。
 - 对标准库和依赖的只读 URI，用 `workspace/textDocumentContent` 读取内容，并同步打开和关闭事件，以便在依赖内继续导航。
 
+嵌入时，将 `Directory.Locations` 传给 `lsp.Workspace.Locations` 和 `dap.LaunchTarget.Locations`。虚拟源码通过 LSP 的模块 URI 或 DAP 的 `sourceReference` 读取。
+使用[语言服务](compiler/language/update.go)时，先打开文档，再按递增版本修改，最后关闭。文档挂起后，用挂起版本或更高版本的全文恢复。
+
 `mini-go dap` 从源码启动。`launch` 请求的 `cwd` 指定工作目录，`root` 选择包或单文件，`codeMode` 对应 `-code-mode`。
 磁盘内容变更后，用 `source` 请求读取编译时快照。调试已导出的镜像见 [Rust 调试器](playground/runtime-rust/USAGE.md#调试预编译程序)。
 
@@ -556,6 +569,7 @@ mini-go cache clean
 - 源码使用 UTF-8。字符串和结构体标签按字节保存，`"\xff"` 的长度为 1，`range` 遇到每个非法字节产生一个 U+FFFD。Go 宿主用 `runtime.HostString` 和 `HostValue.StringValue()` 传递原始字节。
 - `for` 和 `range` 用 `:=` 声明的循环变量逐轮绑定，`=` 沿用已有变量。支持整数和函数 `range`。迭代器应在返回前完成所有 `yield` 调用，并在 `yield` 返回 false 后停止。
 - 支持泛型别名、泛型方法、`new(表达式)` 和提升字段初始化。相同泛型类型在不同包用同一组类型实参实例化时，具有相同的[类型身份](testdata/syntax/oracle/valid/generic_names.mgo)。
+- [嵌入字段](testdata/syntax/oracle/valid/embedded_fields.mgo)按声明名访问。嵌入 `type P = *T` 中的 `P` 时，字段名为 `P`，方法按 `*T` 提升。浅层同名字段或方法会遮蔽深层方法。
 - `[N]T(s)` 复制切片前 N 个元素，`(*[N]T)(s)` 与切片共享存储。两者在 `len(s) < N` 时都会 panic。
 - [`unsafe`](docs/reference/packages/unsafe.md) 提供 `Sizeof`、`Alignof`、`Offsetof`。三端与 `reflect` 共享 64 位逻辑布局，指针占 8 字节，字符串和接口占 16 字节，切片占 24 字节。查询不执行实参，也不访问宿主地址。
 

@@ -28,6 +28,10 @@ func TestSharedValueWire(t *testing.T) {
 	if err := json.Unmarshal(data, &cases); err != nil {
 		t.Fatal(err)
 	}
+	schema, err := NewSchema(nil, Limits{})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, fixture := range cases {
 		t.Run(fixture.Name, func(t *testing.T) {
 			wire, err := hex.DecodeString(fixture.Hex)
@@ -35,6 +39,9 @@ func TestSharedValueWire(t *testing.T) {
 				t.Fatal(err)
 			}
 			decoded, err := DecodeValues(wire, Limits{})
+			if _, parseErr := schema.Parse(wire); (parseErr != nil) != fixture.Invalid {
+				t.Fatalf("scan error = %v, invalid = %v", parseErr, fixture.Invalid)
+			}
 			if fixture.Invalid {
 				if err == nil {
 					t.Fatal("invalid payload accepted")

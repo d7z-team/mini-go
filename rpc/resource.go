@@ -12,7 +12,7 @@ type ResourceRef struct {
 }
 
 func validateResourceRef(ref ResourceRef) error {
-	if ref.Epoch == 0 || ref.ObjectID == 0 || len(ref.TypeHash) != 64 {
+	if ref.Epoch == 0 || ref.ObjectID == 0 || len(ref.TypeHash) != 64 || !validTypeName(ref.TypeHash) {
 		return errors.New("invalid rpc resource reference")
 	}
 	return nil

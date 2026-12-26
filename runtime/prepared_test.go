@@ -8,7 +8,7 @@ import (
 )
 
 func TestPreparedInstructionBindsOperator(t *testing.T) {
-	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "+"}})
+	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpBinary, Payload: ir.OperatorPayload{Operator: "+"}}, &preparedInstructionData{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -27,11 +27,11 @@ func TestPreparedInstructionBindsRuntimeTypeAndStructSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := ir.MakeStructPayload{Type: ref, Fields: []string{"Value"}}
-	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpMakeStruct, Payload: payload})
+	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpMakeStruct, Payload: payload}, &preparedInstructionData{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	instruction.bindTypes(table, "example/module")
+	instruction.bindTypes(table, "example/module", newTypeResolver(table, make(map[types.TypeRef]vmType)))
 	if got := instruction.runtimeType.String(); got != "struct{Value:Int}" {
 		t.Fatalf("prepared type = %q", got)
 	}
@@ -46,11 +46,11 @@ func TestPreparedConversionBindsScalarMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpConvert, Payload: ir.TypePayload{Type: ref}})
+	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpConvert, Payload: ir.TypePayload{Type: ref}}, &preparedInstructionData{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	instruction.bindTypes(table, "example/module")
+	instruction.bindTypes(table, "example/module", newTypeResolver(table, make(map[types.TypeRef]vmType)))
 	if !instruction.conversion.numericOK || instruction.conversion.numeric.Kind != types.NumericSigned || instruction.conversion.numeric.Bits != 32 {
 		t.Fatalf("prepared conversion metadata = %#v", instruction.conversion)
 	}
@@ -118,11 +118,11 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 	}
 
 	convert := func(target types.TypeRef, input vmValue) (vmValue, error) {
-		instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpConvert, Payload: ir.TypePayload{Type: target}})
+		instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpConvert, Payload: ir.TypePayload{Type: target}}, &preparedInstructionData{})
 		if err != nil {
 			return vmValue{}, err
 		}
-		instruction.bindTypes(table, "example/module")
+		instruction.bindTypes(table, "example/module", newTypeResolver(table, make(map[types.TypeRef]vmType)))
 		frame := &frame{
 			function:     &loadedFunction{},
 			module:       &moduleInstance{},
@@ -207,11 +207,12 @@ func TestPreparedConversionPreservesNamedScalarAndAggregateSemantics(t *testing.
 
 func TestPreparedDirectCallUsesCurrentModuleByDefault(t *testing.T) {
 	payload := ir.CallPayload{Function: "fn.target"}
-	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpCallDirect, Payload: payload})
+	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpCallDirect, Payload: payload}, &preparedInstructionData{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	instruction.bindTypes(&types.TypeTable{}, "example/module")
+	table := &types.TypeTable{}
+	instruction.bindTypes(table, "example/module", newTypeResolver(table, make(map[types.TypeRef]vmType)))
 	if instruction.callModule != "example/module" {
 		t.Fatalf("prepared call module = %q", instruction.callModule)
 	}
@@ -222,7 +223,7 @@ func TestPreparedDirectCallUsesCurrentModuleByDefault(t *testing.T) {
 
 func TestPreparedTailCallIsSchedulerControl(t *testing.T) {
 	payload := ir.CallPayload{Function: "fn.target", ResultCount: 1}
-	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpTailCallDirect, Payload: payload})
+	instruction, err := prepareInstruction(ir.Instruction{Op: ir.OpTailCallDirect, Payload: payload}, &preparedInstructionData{})
 	if err != nil {
 		t.Fatal(err)
 	}

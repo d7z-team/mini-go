@@ -567,31 +567,6 @@ func TestHostResultDoesNotConsumeGuestBudget(t *testing.T) {
 	}
 }
 
-func TestWaitableQueueClearsConsumedSlots(t *testing.T) {
-	resource := &waitableResource{Capacity: 2, Buffer: make([]vmValue, 0, 2)}
-	resource.appendBuffer(newVMValue("String", "first"))
-	resource.appendBuffer(newVMValue("String", "second"))
-	first, ok, err := resource.tryReceive(nil)
-	if err != nil || !ok || first.Data != "first" {
-		t.Fatalf("first value = %v, err=%v", first.Data, err)
-	}
-	if resource.Buffer[0].Data != nil {
-		t.Fatalf("consumed queue slot retained %#v", resource.Buffer[0])
-	}
-	resource.appendBuffer(newVMValue("String", "third"))
-	if resource.bufferHead != 0 || resource.bufferLen() != 2 {
-		t.Fatalf("compacted queue = head %d length %d", resource.bufferHead, resource.bufferLen())
-	}
-	second, ok, err := resource.tryReceive(nil)
-	if err != nil || !ok || second.Data != "second" {
-		t.Fatalf("second value = %v, err=%v", second.Data, err)
-	}
-	third, ok, err := resource.tryReceive(nil)
-	if err != nil || !ok || third.Data != "third" {
-		t.Fatalf("third value = %v, err=%v", third.Data, err)
-	}
-}
-
 func TestSliceViewsShareLogicalBacking(t *testing.T) {
 	root := newSliceValue("Slice<String>", []vmValue{newVMValue("String", "a"), newVMValue("String", "b")})
 	header := root.Data.(*vmSlice)

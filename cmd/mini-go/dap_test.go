@@ -42,7 +42,7 @@ func TestDAPLaunchesNamedSourceFile(t *testing.T) {
 			t.Error(err)
 		}
 	}()
-	if target.Program == nil || target.RootPath != directory || target.ModulePath != workspace.CommandLinePackage {
+	if _, ok := target.Locations.File(workspace.CommandLinePackage, "main.mgo"); !ok || target.Program == nil || target.RootPath != directory {
 		t.Fatalf("target = %#v", target)
 	}
 	if cfg.Sources[1].Directory != "dep" {

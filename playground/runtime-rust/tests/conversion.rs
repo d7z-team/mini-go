@@ -85,7 +85,9 @@ fn byte_append_growth_keeps_the_old_backing_and_copies_only_visible_bytes() {
     )
     .unwrap();
     let input = vec![128; 4096];
-    instance.start_bytes("default", &input).unwrap();
+    instance
+        .start("default", &[HostValue::bytes(input.as_slice())])
+        .unwrap();
     assert_eq!(instance.poll_steps(11).unwrap(), PollStatus::Ready);
     let snapshot = instance
         .snapshot_results(SnapshotLimits::default())
@@ -192,7 +194,9 @@ fn byte_backing_mutation_preserves_pointer_aliases_with_a_byte_sized_budget() {
     )
     .unwrap();
     let input = vec![128; 4096];
-    instance.start_bytes("default", &input).unwrap();
+    instance
+        .start("default", &[HostValue::bytes(input.as_slice())])
+        .unwrap();
     assert_eq!(instance.poll_steps(13).unwrap(), PollStatus::Ready);
     let snapshot = instance
         .snapshot_results(SnapshotLimits::default())

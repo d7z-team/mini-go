@@ -1,10 +1,6 @@
 package bytecode
 
-import (
-	"crypto/sha256"
-	"encoding/hex"
-	"slices"
-)
+import "slices"
 
 const (
 	SymbolsFormat   = "mini-go-program-symbols"
@@ -117,19 +113,22 @@ type Location struct {
 	Column int    `json:"column"`
 }
 
+// HashProgramSymbols hashes the sidecar with its own Hash field cleared.
 func HashProgramSymbols(symbols ProgramSymbols) (string, error) {
 	symbols.Hash = ""
-	hasher := sha256.New()
-	if err := encodeCanonicalValueTo(hasher, symbols); err != nil {
+	data, err := EncodeProgramSymbols(&symbols)
+	if err != nil {
 		return "", err
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	return sha256Hex(data), nil
 }
 
+// HashPackageSymbols hashes one package as encoded in the program sidecar.
 func HashPackageSymbols(symbols PackageSymbols) (string, error) {
-	hasher := sha256.New()
-	if err := encodeCanonicalValueTo(hasher, symbols); err != nil {
-		return "", err
+	var w canonicalBuffer
+	w.encodePackageSymbols(&symbols)
+	if w.err != nil {
+		return "", w.err
 	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
+	return sha256Hex(w.data), nil
 }

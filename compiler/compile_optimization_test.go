@@ -21,28 +21,25 @@ func Wrapper() int {
 }
 `}},
 	}
-	results := make([]compiledPackage, 3)
+	var exportHash string
 	for level := OptimizationNone; level <= OptimizationFull; level++ {
-		var err error
-		results[level], err = compileTestPackageAtLevel(input, level)
-		if err != nil || !results[level].OK() {
-			t.Fatalf("compile O%d: diagnostics=%#v err=%v", level, results[level].Diagnostics, err)
+		result, err := compileTestPackageAtLevel(input, level)
+		if err != nil || !result.OK() {
+			t.Fatalf("compile O%d: diagnostics=%#v err=%v", level, result.Diagnostics, err)
 		}
-		data := results[level].ExportData
+		data := result.Cached.CopyExports()
 		if want := level == OptimizationFull; (len(data.InlineBodies) > 0) != want || (len(data.FunctionEffects) > 0) != want {
 			t.Fatalf("O%d exported %d bytes of inline bodies and %d effect summaries", level, len(data.InlineBodies), len(data.FunctionEffects))
 		}
-		if err := ir.ValidateArtifact(&results[level].Artifact); err != nil {
+		if err := ir.ValidateArtifact(&result.Artifact); err != nil {
 			t.Fatalf("validate O%d: %v", level, err)
 		}
-	}
-	for level := OptimizationDefault; level <= OptimizationFull; level++ {
-		if results[level].ExportData.ExportHash != results[OptimizationNone].ExportData.ExportHash {
-			t.Fatalf("O%d changed export hash: %s != %s", level, results[level].ExportData.ExportHash, results[OptimizationNone].ExportData.ExportHash)
+		if level == OptimizationNone {
+			exportHash = data.ExportHash
+		} else if data.ExportHash != exportHash {
+			t.Fatalf("O%d changed export hash: %s != %s", level, data.ExportHash, exportHash)
 		}
-	}
-	for level := OptimizationNone; level <= OptimizationFull; level++ {
-		wrapper, wrapperSymbols, ok := artifactFunctionByName(results[level].Artifact, results[level].Symbols, "Wrapper")
+		wrapper, wrapperSymbols, ok := artifactFunctionByName(result.Artifact, result.Cached.CopySymbols(), "Wrapper")
 		if !ok || wrapperSymbols.Declaration == nil || len(wrapperSymbols.Scopes) < 2 {
 			t.Fatalf("O%d wrapper symbol metadata = %#v", level, wrapperSymbols)
 		}

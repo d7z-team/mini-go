@@ -45,13 +45,9 @@ func (m *moduleInstance) importManagedWaitable(value vmValue, resource *waitable
 			view.managed.rollback()
 		}
 	}()
-	items := resource.Buffer[resource.bufferHead:]
-	if resource.managed != nil {
-		var err error
-		items, err = resource.managed.snapshotValues()
-		if err != nil {
-			return vmValue{}, err
-		}
+	items, err := resource.managed.snapshotValues()
+	if err != nil {
+		return vmValue{}, err
 	}
 	for _, item := range items {
 		if err := view.managed.append(item); err != nil {
@@ -59,7 +55,7 @@ func (m *moduleInstance) importManagedWaitable(value vmValue, resource *waitable
 		}
 	}
 	if resource.Closed {
-		if err := view.managed.setClosed(true); err != nil {
+		if err := view.close(); err != nil {
 			return vmValue{}, err
 		}
 	}
@@ -200,12 +196,12 @@ func (storage *managedWaitableStorage) length() int {
 	return int(length)
 }
 
-func (storage *managedWaitableStorage) setClosed(closed bool) error {
+func (storage *managedWaitableStorage) close() error {
 	backing, head, length, capacity, _, err := storage.readState()
 	if err != nil {
 		return err
 	}
-	return storage.writeState(backing, head, length, capacity, closed)
+	return storage.writeState(backing, head, length, capacity, true)
 }
 
 func (storage *managedWaitableStorage) append(value vmValue, batches ...*managedAllocationBatch) error {

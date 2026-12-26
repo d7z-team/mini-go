@@ -22,7 +22,7 @@ func TestEncodeValuesCanonicalizesMessageFieldOrder(t *testing.T) {
 	}
 }
 
-func TestValidateValuesChecksDeclaredWireShape(t *testing.T) {
+func TestEncodeValuesChecksDeclaredWireShape(t *testing.T) {
 	valid := []Value{
 		{Type: "string", Data: "value"},
 		{Type: "[]int64", Data: []Value{{Type: "int64", Data: int64(1)}}},
@@ -34,7 +34,7 @@ func TestValidateValuesChecksDeclaredWireShape(t *testing.T) {
 		{Type: "optional[string]", Data: Value{Type: "string", Data: "value"}},
 		{Type: "optional[string]"},
 	}
-	if err := validateValues(valid, normalizeLimits(Limits{})); err != nil {
+	if _, err := EncodeValues(valid, Limits{}); err != nil {
 		t.Fatalf("valid values: %v", err)
 	}
 
@@ -51,7 +51,7 @@ func TestValidateValuesChecksDeclaredWireShape(t *testing.T) {
 		{Type: "example.Message", Data: []Field{{ID: 1, Value: Value{Type: testResourceHash, Resource: &ResourceRef{Epoch: 1, ObjectID: 1, TypeHash: testResourceHash}}}}},
 	}
 	for _, value := range invalid {
-		if err := validateValues([]Value{value}, normalizeLimits(Limits{})); err == nil {
+		if _, err := EncodeValues([]Value{value}, Limits{}); err == nil {
 			t.Fatalf("accepted invalid value %#v", value)
 		}
 	}

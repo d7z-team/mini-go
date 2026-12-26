@@ -170,13 +170,13 @@ func TestLowererPreservesChannelTypeSemantics(t *testing.T) {
 	if !ok || info.direction != "send" || info.elem != "Int64" {
 		t.Fatalf("send waitable info = %#v ok=%v", info, ok)
 	}
-	if !l.channelAssignableType("Waitable<Int64>", "ReceiveWaitable<Int64>") {
+	if !l.assignmentRelation("Waitable<Int64>", "ReceiveWaitable<Int64>").OK {
 		t.Fatal("bidirectional waitable should assign to receive waitable")
 	}
-	if l.channelAssignableType("ReceiveWaitable<Int64>", "Waitable<Int64>") {
+	if l.assignmentRelation("ReceiveWaitable<Int64>", "Waitable<Int64>").OK {
 		t.Fatal("receive waitable should not assign to bidirectional waitable")
 	}
-	if l.channelAssignableType("Both", "Recv") {
+	if l.assignmentRelation("Both", "Recv").OK {
 		t.Fatal("distinct named waitable types must preserve namedness assignment rule")
 	}
 }

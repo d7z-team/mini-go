@@ -28,7 +28,6 @@ func normalizePackageResources(pkg SourcePackage, ownedResources bool) (SourcePa
 	}
 	out := SourcePackage{
 		builtinFiles: pkg.builtinFiles, ID: packageID, ModulePath: modulePath, SelectionTarget: pkg.SelectionTarget,
-		SourceCandidates: append([]SourceCandidate(nil), pkg.SourceCandidates...),
 	}
 	out.SelectionTarget.Tags = append([]string(nil), pkg.SelectionTarget.Tags...)
 	seen := map[string]struct{}{}
@@ -91,25 +90,26 @@ func normalizePackageResources(pkg SourcePackage, ownedResources bool) (SourcePa
 	sort.Slice(out.Files, func(i, j int) bool { return out.Files[i].Path < out.Files[j].Path })
 	sort.Slice(out.TestFiles, func(i, j int) bool { return out.TestFiles[i].Path < out.TestFiles[j].Path })
 	sort.Slice(out.Resources, func(i, j int) bool { return out.Resources[i].Path < out.Resources[j].Path })
-	if len(out.SourceCandidates) != 0 {
-		candidates := make(map[string]int, len(out.SourceCandidates))
-		for i, candidate := range out.SourceCandidates {
-			candidates[candidate.Path] = i
+	if len(pkg.SourceCandidates) != 0 {
+		out.SourceCandidates = make([]SourceCandidate, 0, len(pkg.SourceCandidates))
+		for _, candidate := range pkg.SourceCandidates {
+			if _, present := seen[candidate.Path]; !present {
+				out.SourceCandidates = append(out.SourceCandidates, candidate)
+			}
 		}
 		for _, files := range [][]source.File{out.Files, out.TestFiles} {
 			for _, file := range files {
-				hash := file.Hash
-				if file.OriginPath != "" {
-					hash = source.HashText(file.OriginPath + "\x00" + hash)
-				}
-				candidate := SourceCandidate{Path: file.Path, Hash: hash, Size: len(file.Text), Selected: true, Test: isTestFile(file.Path)}
-				if i, found := candidates[file.Path]; found {
-					out.SourceCandidates[i] = candidate
-				} else {
-					out.SourceCandidates = append(out.SourceCandidates, candidate)
-				}
+				out.SourceCandidates = append(out.SourceCandidates, sourceCandidate(file, true))
 			}
 		}
+		// Match selectPackage even when an edit replaces the first file.
+		sort.Slice(out.SourceCandidates, func(i, j int) bool {
+			a, b := out.SourceCandidates[i], out.SourceCandidates[j]
+			if a.Test != b.Test {
+				return !a.Test
+			}
+			return a.Path < b.Path
+		})
 	}
 	return out, nil
 }

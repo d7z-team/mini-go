@@ -56,9 +56,14 @@ fn computing_with_a_timer_reads_time_at_bounded_owner_boundaries() {
     }));
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());
     let clock = Arc::new(CountingClock(AtomicU64::new(0)));
-    let mut vm = Instance::new(program, ExecutionLimits::default()).unwrap();
-    vm.set_environment(clock.clone(), Arc::new(mini_go::environment::SystemEntropy))
-        .unwrap();
+    let mut vm = Instance::with_options(
+        program,
+        &InstanceOptions {
+            clock: Some(clock.clone()),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     vm.start("default", &[]).unwrap();
     assert_eq!(vm.poll_steps(10000).unwrap(), PollStatus::Running);
     assert_eq!(vm.steps(), 10000);
@@ -190,10 +195,15 @@ fn partial_entropy_failure_preserves_written_bytes_and_count() {
             ("return",json!({"result_count":2}),json!({"inputs":[[0,0],[0,3]],"release":[0,3]}))])}]
     }));
     let program = Arc::new(Program::load(&image, LoadLimits::default()).unwrap());
-    let mut instance = Instance::new(program, ExecutionLimits::default()).unwrap();
-    instance
-        .set_environment(Arc::new(ManualClock::default()), Arc::new(PartialEntropy))
-        .unwrap();
+    let mut instance = Instance::with_options(
+        program,
+        &InstanceOptions {
+            clock: Some(Arc::new(ManualClock::default())),
+            entropy: Arc::new(PartialEntropy),
+            ..Default::default()
+        },
+    )
+    .unwrap();
     instance.start("default", &[]).unwrap();
     let wake = instance.wake();
     loop {

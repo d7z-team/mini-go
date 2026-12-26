@@ -586,7 +586,7 @@ func (c *LaboratoryClient) Echo(arg0 Packet) (out0 Packet, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Echo", Service: "conformance.service.v1::Laboratory", Name: "Echo", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Echo", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -623,7 +623,7 @@ func (c *LaboratoryClient) Tree(arg0 Node) (out0 Node, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Tree", Service: "conformance.service.v1::Laboratory", Name: "Tree", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Tree", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -664,7 +664,7 @@ func (c *LaboratoryClient) Open(arg0 int64) (out0 mrpc_types.Counter, out1 mrpc_
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, true, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Open", Service: "conformance.service.v1::Laboratory", Name: "Open", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: false}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Open", mrpcContractID, "", "owned", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -730,7 +730,7 @@ func (c *LaboratoryClient) Read(arg0 mrpc_types.Counter) (out0 int64, err error)
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Read", Service: "conformance.service.v1::Laboratory", Name: "Read", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Read", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {
@@ -768,7 +768,7 @@ func (c *LaboratoryClient) Wait() (out0 int64, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := c.client.CallEncoded(__mrpc.Method{ID: "conformance.service.v1::Laboratory.Wait", Service: "conformance.service.v1::Laboratory", Name: "Wait", ContractHash: mrpcContractID, ResourceTypeHash: "", Final: true}, nil, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "conformance.service.v1::Laboratory.Wait", mrpcContractID, "", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {

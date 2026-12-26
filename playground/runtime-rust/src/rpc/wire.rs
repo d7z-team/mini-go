@@ -42,10 +42,13 @@ impl Encoder {
     pub fn resource(&mut self, value: Option<&ResourceRef>) {
         self.bool(value.is_some());
         if let Some(value) = value {
-            self.uint(value.epoch);
-            self.uint(value.object_id);
-            self.string(&value.type_hash);
+            self.resource_ref(value);
         }
+    }
+    pub fn resource_ref(&mut self, value: &ResourceRef) {
+        self.uint(value.epoch);
+        self.uint(value.object_id);
+        self.string(&value.type_hash);
     }
     pub fn labels(&mut self, values: &BTreeMap<String, String>) {
         self.uint(values.len() as u64);
@@ -163,11 +166,14 @@ impl<'a> Decoder<'a> {
         if !self.bool()? {
             return Ok(None);
         }
-        Ok(Some(ResourceRef {
+        self.resource_ref().map(Some)
+    }
+    pub fn resource_ref(&mut self) -> Result<ResourceRef> {
+        Ok(ResourceRef {
             epoch: self.uint()?,
             object_id: self.uint()?,
             type_hash: self.string()?,
-        }))
+        })
     }
     pub fn labels(&mut self, limit: usize) -> Result<BTreeMap<String, String>> {
         let count = self.count(limit)?;

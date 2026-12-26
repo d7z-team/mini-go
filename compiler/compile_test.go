@@ -24,17 +24,15 @@ func Main() int64 {
 	if result.Artifact.Format != ir.Format {
 		t.Fatalf("expected IR artifact format, got %q", result.Artifact.Format)
 	}
-	if _, err := result.Hash(); err != nil {
-		t.Fatalf("Hash failed: %v", err)
-	}
-	disasm, err := result.Disassemble()
+	requireArtifactHash(t, result)
+	disasm, err := ir.Disassemble(&result.Artifact)
 	if err != nil {
 		t.Fatalf("Disassemble failed: %v", err)
 	}
 	if !strings.Contains(disasm, "export Main function") {
 		t.Fatalf("expected Main export in disassembly:\n%s", disasm)
 	}
-	data, err := result.EncodeJSON()
+	data, err := ir.EncodeJSON(&result.Artifact)
 	if err != nil {
 		t.Fatalf("EncodeJSON failed: %v", err)
 	}

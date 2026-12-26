@@ -1,4 +1,12 @@
-import { Decoder, Encoder, RPCError, Schema, compareBytes, limits } from "./endpoint";
+import {
+  Decoder,
+  Encoder,
+  RPCError,
+  Schema,
+  checkReference,
+  compareBytes,
+  limits,
+} from "./endpoint";
 import type { RPCResourceReference, RPCWireValue } from "./endpoint";
 import type { RPCValue } from "./types";
 import type { CallObservation } from "./observation";
@@ -27,12 +35,69 @@ export interface ResourceCodec {
   encode(value: RPCValue): RPCResourceReference;
   decode(reference: RPCResourceReference): RPCValue;
 }
-export function checkStringKind(type: string, kind: ValueKind | string): void {
-  if (kind === ValueKind.String || kind === "string") {
-    if (type === "string") return;
-  } else if (kind === ValueKind.Bytes || kind === "bytes") {
-    if (type === "bytestring" || type === "[]uint8") return;
-  } else if (type !== "string" && type !== "bytestring") return;
+export const wireKinds = {
+  nil: ValueKind.Nil,
+  bool: ValueKind.Bool,
+  int: ValueKind.Int,
+  uint: ValueKind.Uint,
+  float: ValueKind.Float,
+  complex: ValueKind.Complex,
+  string: ValueKind.String,
+  bytes: ValueKind.Bytes,
+  slice: ValueKind.Slice,
+  map: ValueKind.Map,
+  struct: ValueKind.Struct,
+  optional: ValueKind.Optional,
+  wireResource: ValueKind.Resource,
+} as const satisfies Record<RPCWireValue["data"]["kind"], ValueKind>;
+
+const noChildren = ["", ""] as const;
+
+export function checkValueKind(
+  type: string,
+  kind: ValueKind,
+  number: bigint,
+): readonly [string, string] {
+  if (kind === ValueKind.Nil && type !== "string" && type !== "bytestring") return noChildren;
+  if (kind === ValueKind.Resource) return noChildren;
+  if (type === "bool") {
+    if (kind === ValueKind.Bool) return noChildren;
+  } else if (type === "string") {
+    if (kind === ValueKind.String) return noChildren;
+  } else if (type === "bytestring" || type === "[]uint8") {
+    if (kind === ValueKind.Bytes) return noChildren;
+  } else if (/^int(8|16|32|64)$/.test(type)) {
+    if (kind === ValueKind.Int) return noChildren;
+  } else if (/^uint(8|16|32|64)$/.test(type)) {
+    if (kind === ValueKind.Uint) return noChildren;
+  } else if (type === "float32" || type === "float64") {
+    if (kind === ValueKind.Float) return noChildren;
+  } else if (type === "complex64" || type === "complex128") {
+    if (kind === ValueKind.Complex) return noChildren;
+  } else if (type.startsWith("[]")) {
+    if (kind === ValueKind.Slice && type.length > 2) return ["", type.slice(2)];
+  } else if (type.startsWith("optional[")) {
+    if (kind === ValueKind.Optional && type.length > 10 && type.endsWith("]"))
+      return ["", type.slice(9, -1)];
+  } else if (type.startsWith("map[")) {
+    if (kind === ValueKind.Map) {
+      let level = 1;
+      for (let i = 4; i < type.length; i++) {
+        if (type[i] === "[") level++;
+        if (type[i] === "]" && --level === 0) {
+          if (i > 4 && i + 1 < type.length) return [type.slice(4, i), type.slice(i + 1)];
+          break;
+        }
+      }
+    }
+  } else if (
+    kind === ValueKind.Struct ||
+    (kind === ValueKind.Int &&
+      type.includes(".") &&
+      number >= -2147483648n &&
+      number <= 2147483647n)
+  )
+    return noChildren;
   throw new RPCError("protocol", "RPC type and kind mismatch");
 }
 
@@ -106,55 +171,37 @@ export class EncodedValues {
       if (++elements > limits.maxValueElements || depth > limits.maxValueDepth)
         throw new RPCError("resource_exhausted", "RPC value structure limit exceeded");
       const type = d.type();
-      if (!type || (expected && type !== expected))
+      if (expected && type !== expected)
         throw new RPCError("protocol", "RPC element type mismatch");
       out?.type(type);
       const start = d.position,
         kind = d.number();
-      checkStringKind(type, kind);
+      const [key, element] = checkValueKind(type, kind, kind === ValueKind.Int ? d.int() : 0n);
       if (kind === ValueKind.Nil) {
         copy(start);
         return;
       }
       if (kind === ValueKind.Resource) {
         const refStart = d.position,
-          reference = { epoch: d.number(), objectId: d.number(), typeHash: d.string() };
-        if (
-          depth ||
-          !reference.epoch ||
-          !reference.objectId ||
-          reference.typeHash !== type ||
-          type.length !== 64
-        )
-          throw new RPCError("protocol", "invalid RPC resource");
+          reference = d.resourceRef(type, depth);
         const mapped = out ? out.byteLength + refStart - start : refStart;
         spans.push({ start: mapped, end: mapped + d.position - refStart, reference });
         copy(start);
         return;
       }
-      let valid = true;
       switch (kind) {
         case ValueKind.Bool:
-          valid = type === "bool";
           d.bool();
           break;
-        case ValueKind.Int: {
-          const value = d.int();
-          valid =
-            /^int(8|16|32|64)$/.test(type) ||
-            (type.includes(".") && value >= -2147483648n && value <= 2147483647n);
+        case ValueKind.Int:
           break;
-        }
         case ValueKind.Uint:
-          valid = /^uint(8|16|32|64)$/.test(type);
           d.uint();
           break;
         case ValueKind.Float:
-          valid = type === "float32" || type === "float64";
           d.fixed(8);
           break;
         case ValueKind.Complex:
-          valid = type === "complex64" || type === "complex128";
           d.fixed(16);
           break;
         case ValueKind.String:
@@ -167,48 +214,17 @@ export class EncodedValues {
         case ValueKind.Map:
         case ValueKind.Struct:
         case ValueKind.Optional: {
-          let key = "",
-            element = "";
-          if (kind === ValueKind.Slice) {
-            if (!type.startsWith("[]") || type === "[]uint8")
-              throw new RPCError("protocol", "invalid RPC slice");
-            element = type.slice(2);
-          } else if (kind === ValueKind.Optional) {
-            if (!type.startsWith("optional[") || !type.endsWith("]"))
-              throw new RPCError("protocol", "invalid RPC optional");
-            element = type.slice(9, -1);
-          } else if (kind === ValueKind.Map) {
-            if (!type.startsWith("map[")) throw new RPCError("protocol", "invalid RPC map");
-            let level = 1,
-              split = 0;
-            for (let i = 4; i < type.length; i++) {
-              if (type[i] === "[") level++;
-              if (type[i] === "]" && --level === 0) {
-                split = i;
-                break;
-              }
-            }
-            key = type.slice(4, split);
-            element = type.slice(split + 1);
-            if (!split || !key || !element) throw new RPCError("protocol", "invalid RPC map");
-          } else if (
-            /^(bool|string|u?int(8|16|32|64)|float(32|64)|complex(64|128))$/.test(type) ||
-            type.startsWith("[]") ||
-            type.startsWith("map[") ||
-            type.startsWith("optional[")
-          )
-            throw new RPCError("protocol", "invalid RPC message");
+          const width = kind === ValueKind.Map ? 2 : 1;
           const children =
-            kind === ValueKind.Optional ? 1 : d.count(limits.maxValueElements - elements);
+            kind === ValueKind.Optional
+              ? 1
+              : d.count(Math.floor((limits.maxValueElements - elements) / width));
           copy(start);
-          const fields = new Set<number>();
+          const fields = kind === ValueKind.Struct ? new Set<number>() : undefined;
           for (let i = 0; i < children; i++) {
-            if (kind === ValueKind.Struct) {
-              const start = d.position,
-                id = d.number();
-              if (!id || id > 0xffffffff || fields.has(id))
-                throw new RPCError("protocol", "invalid RPC field ID");
-              fields.add(id);
+            if (fields) {
+              const start = d.position;
+              d.fieldID(fields);
               copy(start);
             }
             if (kind === ValueKind.Map) visit(depth + 1, key);
@@ -219,7 +235,6 @@ export class EncodedValues {
         default:
           throw new RPCError("protocol", "invalid RPC value kind");
       }
-      if (!valid) throw new RPCError("protocol", "RPC type and kind mismatch");
       copy(start);
     };
     for (let i = 0; i < count; i++) visit(0);
@@ -252,19 +267,10 @@ export class EncodedValues {
     let last = 0;
     for (const span of this.spans) {
       const reference = map({ ...span.reference });
-      if (
-        !Number.isSafeInteger(reference.epoch) ||
-        reference.epoch <= 0 ||
-        !Number.isSafeInteger(reference.objectId) ||
-        reference.objectId <= 0 ||
-        reference.typeHash !== span.reference.typeHash
-      )
-        throw new RPCError("protocol", "invalid RPC resource mapping");
+      checkReference(reference, span.reference.typeHash, 0);
       out.fixed(this.data.subarray(last, span.start));
       const start = out.byteLength;
-      out.uint(reference.epoch);
-      out.uint(reference.objectId);
-      out.string(reference.typeHash);
+      out.resourceRef(reference);
       spans.push({ start, end: out.byteLength, reference });
       last = span.end;
     }
@@ -348,17 +354,14 @@ export class ValueEncoder {
       this.end();
       return;
     }
-    const reference =
-      this.resourceCodec?.encode(value) ??
-      (() => {
-        if (value.data.kind !== "resource" || typeof value.data.value !== "number")
-          throw new RPCError("invalid_argument", "resource requires its binding owner");
-        return { epoch: 1, objectId: value.data.value, typeHash: value.type };
-      })();
+    let reference = this.resourceCodec?.encode(value);
+    if (!reference) {
+      if (value.data.kind !== "resource" || typeof value.data.value !== "number")
+        throw new RPCError("invalid_argument", "resource requires its binding owner");
+      reference = { epoch: 1, objectId: value.data.value, typeHash: value.type };
+    }
     this.begin(value.type, ValueKind.Resource);
-    this.uint(reference.epoch);
-    this.uint(reference.objectId);
-    this.string(reference.typeHash);
+    this.wire.resourceRef(reference);
     this.end();
   }
   finish(): EncodedValues {
@@ -423,7 +426,7 @@ export class ValueDecoder {
     const kind = this.kind(type);
     if (kind === ValueKind.Nil) return { type, data: { kind: "nil" } };
     if (kind !== ValueKind.Resource) throw new RPCError("protocol", "invalid RPC resource");
-    const reference = { epoch: this.number(), objectId: this.number(), typeHash: this.string() };
+    const reference = this.wire.resourceRef(type);
     return (
       this.resourceCodec?.decode(reference) ?? {
         type,

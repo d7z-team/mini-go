@@ -18,9 +18,7 @@ func Main() int64 {
 	if !result.OK() {
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
-	if _, err := result.Hash(); err != nil {
-		t.Fatalf("Hash failed: %v", err)
-	}
+	requireArtifactHash(t, result)
 }
 
 func TestCompileSourceRejectsInvalidUnicodeIdentifierStart(t *testing.T) {
@@ -35,14 +33,5 @@ var ١abc = 1
 	if result.OK() {
 		t.Fatalf("expected diagnostics for invalid Unicode identifier start")
 	}
-	found := false
-	for _, diagnostic := range result.Diagnostics {
-		if diagnostic.Code == "scanner.token.illegal" {
-			found = true
-			break
-		}
-	}
-	if !found {
-		t.Fatalf("expected scanner.token.illegal, got %#v", result.Diagnostics)
-	}
+	requireCompileDiagnostic(t, result.Diagnostics, "scanner.token.illegal")
 }

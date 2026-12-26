@@ -25,9 +25,7 @@ func Main() int64 {
 	if !result.OK() {
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
-	if _, err := result.Hash(); err != nil {
-		t.Fatalf("Hash failed: %v", err)
-	}
+	requireArtifactHash(t, result)
 }
 
 func TestCompileSourceLowersEmptyStatements(t *testing.T) {

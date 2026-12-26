@@ -77,7 +77,7 @@ func ProjectPublicAPI(source Package) PublicAPI {
 	}
 	for _, objectID := range scope.Objects {
 		object := info.Objects[objectID]
-		if !object.Exported || !exportedName(object.Name) {
+		if !object.Exported || !token.IsExportedName(object.Name) {
 			continue
 		}
 		decl := PublicDeclaration{Name: object.Name, Type: types.FormatWithTable(info.TypeTable, object.Type), Alias: object.Alias, Untyped: object.Untyped}
@@ -101,17 +101,13 @@ func ProjectPublicAPI(source Package) PublicAPI {
 				shape := info.TypeTable.Underlying(object.Type)
 				if underlying, found := info.TypeTable.Node(shape); found {
 					for _, field := range underlying.Fields {
-						if exportedName(field.Name) {
+						if token.IsExportedName(field.Name) {
 							decl.Fields = append(decl.Fields, PublicField{Name: field.Name, Type: types.FormatWithTable(info.TypeTable, field.Type), Tag: field.Tag, Embedded: field.Embedded})
 						}
 					}
 				}
-				methods := publicMethodSet(info.TypeTable, object.Type, map[types.TypeID]bool{})
-				if underlying, found := info.TypeTable.IsInterface(object.Type); found {
-					methods = underlying.Methods
-				}
-				for _, method := range methods {
-					if exportedName(method.Name) {
+				for _, method := range info.Relations.APIMethodSet(object.Type) {
+					if token.IsExportedName(method.Name) {
 						decl.Methods = append(decl.Methods, PublicField{Name: method.Name, Type: types.FormatSignature(info.TypeTable, method.Signature), Variadic: method.Signature.Variadic})
 					}
 				}
@@ -123,7 +119,7 @@ func ProjectPublicAPI(source Package) PublicAPI {
 					if instance, found := info.TypeTable.Node(receiver); found && instance.Kind == types.Instance {
 						receiver = instance.Base
 					}
-					if !exportedName(generic.Method.Name) || !info.Relations.Identical(receiver, object.Type).OK {
+					if !token.IsExportedName(generic.Method.Name) || !info.Relations.Identical(receiver, object.Type).OK {
 						continue
 					}
 					method := PublicField{Name: generic.Method.Name, Type: types.FormatSignature(info.TypeTable, generic.Method.Signature), Variadic: generic.Method.Signature.Variadic}
@@ -159,70 +155,6 @@ func ProjectPublicAPI(source Package) PublicAPI {
 		return out.Declarations[i].Kind < out.Declarations[j].Kind
 	})
 	return out
-}
-
-type methodCandidate struct {
-	method types.Method
-	depth  int
-	count  int
-}
-
-func publicMethodSet(table *types.TypeTable, ref types.TypeRef, seen map[types.TypeID]bool) []types.Method {
-	if table == nil || !ref.Valid() {
-		return nil
-	}
-	if ref.Kind == types.Pointer {
-		if node, ok := table.Node(ref); ok {
-			ref = node.Elem
-		}
-	}
-	node, ok := table.Node(ref)
-	if !ok && ref.Kind == types.Named {
-		node, ok = table.Named(ref.Named)
-	}
-	if !ok || seen[node.ID] {
-		return nil
-	}
-	seen[node.ID] = true
-	defer delete(seen, node.ID)
-	candidates := map[string]methodCandidate{}
-	for _, method := range node.Methods {
-		candidates[method.Name] = methodCandidate{method: method, count: 1}
-	}
-	underlying := table.Underlying(ref)
-	structure, ok := table.Node(underlying)
-	if !ok || structure.Kind != types.Struct {
-		out := make([]types.Method, 0, len(candidates))
-		for _, candidate := range candidates {
-			out = append(out, candidate.method)
-		}
-		return out
-	}
-	for _, field := range structure.Fields {
-		if !field.Embedded {
-			continue
-		}
-		for _, method := range publicMethodSet(table, field.Type, seen) {
-			candidate, exists := candidates[method.Name]
-			if !exists {
-				candidates[method.Name] = methodCandidate{method: method, depth: 1, count: 1}
-			} else if candidate.depth == 1 {
-				candidate.count++
-				candidates[method.Name] = candidate
-			}
-		}
-	}
-	out := make([]types.Method, 0, len(candidates))
-	for _, candidate := range candidates {
-		if candidate.count == 1 {
-			out = append(out, candidate.method)
-		}
-	}
-	return out
-}
-
-func exportedName(name string) bool {
-	return token.IsExportedName(name)
 }
 
 func CheckProgram(program ast.Program, options check.AnalyzeOptions) Package {

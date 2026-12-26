@@ -1,4 +1,5 @@
 [
+  {"name":"map-optional","types":["map[string]optional[int64]","string","optional[int64]","int64"],"values":"011a6d61705b737472696e675d6f7074696f6e616c5b696e7436345d090106737472696e670601610f6f7074696f6e616c5b696e7436345d0b05696e7436340202","schema":"0100090101060161020b030202"},
   {"name":"integer-slice","types":["[]int64","int64"],"values":"01075b5d696e743634080205696e743634020e05696e7436340201","schema":"0100080201020e010201"},
   {"name":"nil-and-empty-bytes","types":["[]uint8"],"values":"02075b5d75696e743800075b5d75696e74380700","schema":"020000000700"}
 ]

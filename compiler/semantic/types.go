@@ -126,11 +126,6 @@ func (a *analyzer) compositeType(typ ast.TypeExpr) types.TypeRef {
 		for _, field := range typ.Fields {
 			name := field.StructName()
 			embedded := strings.TrimSpace(field.Name) == ""
-			if embedded {
-				if !a.validEmbeddedFieldType(field.Type, true) {
-					a.addDiagnostic("semantic.struct.embed.invalid", "embedded field must be a named type or pointer to a named non-pointer type", field.Span)
-				}
-			}
 			if name != "_" {
 				if name == "" {
 					a.addDiagnostic("semantic.struct.field.name", "struct field has no name", field.Span)
@@ -192,33 +187,6 @@ func (a *analyzer) compositeType(typ ast.TypeExpr) types.TypeRef {
 		return types.TypeRef{}
 	}
 	return types.TypeRef{Kind: node.Kind, Node: id}
-}
-
-func (a *analyzer) validEmbeddedFieldType(typ ast.TypeExpr, allowUnresolved bool) bool {
-	explicitPointer := typ.Kind == ast.TypePointer
-	if explicitPointer {
-		if typ.Elem == nil || typ.Elem.Kind == ast.TypePointer {
-			return false
-		}
-		typ = *typ.Elem
-	}
-	if typ.Kind != ast.TypeName && typ.Kind != ast.TypeInstance {
-		return false
-	}
-	ref := a.resolvedType(typ)
-	if !ref.Valid() {
-		return false
-	}
-	if allowUnresolved && ref.Kind == types.Named {
-		if node, ok := a.info.TypeTable.Node(ref); ok && !node.Alias && node.Underlying.Kind == types.Any {
-			return true
-		}
-	}
-	shape := a.info.Relations.View(ref).Shape()
-	if explicitPointer {
-		return shape != types.Pointer && shape != types.Interface
-	}
-	return shape != types.Pointer
 }
 
 func (a *analyzer) resolvedTypePtr(typ *ast.TypeExpr) types.TypeRef {

@@ -92,7 +92,7 @@ func launchDAPTarget(ctx context.Context, environment commandEnvironment, config
 			return file.Text, nil
 		},
 		Locations: build.project.Locations, Program: program, Options: options, Output: output,
-		RootPath: build.project.Root, ModulePath: build.project.ModulePath,
-		Cleanup: func() error { return cleanup(context.Background()) },
+		RootPath: build.project.Root,
+		Cleanup:  func() error { return cleanup(context.Background()) },
 	}, nil
 }

@@ -2,21 +2,6 @@ package lower
 
 import "github.com/d7z-team/mini-go/compiler/types"
 
-func (l *lowerer) channelAssignableType(source, target string) bool {
-	sourceChannel, sourceOK := l.channelTypeInfo(l.resolveNamedUnderlyingType(source))
-	targetChannel, targetOK := l.channelTypeInfo(l.resolveNamedUnderlyingType(target))
-	if !sourceOK || !targetOK {
-		return false
-	}
-	if sourceChannel.direction != "both" {
-		return false
-	}
-	if !l.sameTypeIdentity(sourceChannel.elem, targetChannel.elem) {
-		return false
-	}
-	return !l.isNamedType(source) || !l.isNamedType(target)
-}
-
 type assignableChannelType struct {
 	direction string
 	elem      string

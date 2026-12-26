@@ -20,6 +20,17 @@ func SelectPackage(pkg SourcePackage, buildTarget target.Target) (SourcePackage,
 	return selectPackage(pkg, normalizedTarget)
 }
 
+func sourceCandidate(file source.File, selected bool) SourceCandidate {
+	hash := file.Hash
+	if hash == "" {
+		hash = source.HashText(file.Text)
+	}
+	if file.OriginPath != "" {
+		hash = source.HashText(file.OriginPath + "\x00" + hash)
+	}
+	return SourceCandidate{Path: file.Path, Hash: hash, Size: len(file.Text), Selected: selected, Test: isTestFile(file.Path)}
+}
+
 func selectPackage(pkg SourcePackage, normalizedTarget target.Target) (SourcePackage, []source.Diagnostic, error) {
 	if len(pkg.SourceCandidates) != 0 {
 		if !pkg.SelectionTarget.Equal(normalizedTarget) {
@@ -30,16 +41,10 @@ func selectPackage(pkg SourcePackage, normalizedTarget target.Target) (SourcePac
 
 	out := SourcePackage{builtinFiles: pkg.builtinFiles, ID: pkg.ID, ModulePath: pkg.ModulePath, SelectionTarget: normalizedTarget, Resources: append([]ResourceFile(nil), pkg.Resources...)}
 	var diagnostics []source.Diagnostic
-	selectFiles := func(files []source.File, tests bool) {
+	for _, files := range [][]source.File{pkg.Files, pkg.TestFiles} {
 		for _, file := range files {
 			selected, matchErr := target.MatchSource(file.Text, normalizedTarget)
-			candidateHash := file.Hash
-			if file.OriginPath != "" {
-				candidateHash = source.HashText(file.OriginPath + "\x00" + file.Hash)
-			}
-			out.SourceCandidates = append(out.SourceCandidates, SourceCandidate{
-				Path: file.Path, Hash: candidateHash, Size: len(file.Text), Selected: selected && matchErr == nil, Test: tests,
-			})
+			out.SourceCandidates = append(out.SourceCandidates, sourceCandidate(file, selected && matchErr == nil))
 			if matchErr != nil {
 				diagnostic := workspaceDiagnostic("compiler.target.constraint", matchErr.Error())
 				if constraintErr, ok := matchErr.(target.ConstraintError); ok {
@@ -51,16 +56,10 @@ func selectPackage(pkg SourcePackage, normalizedTarget target.Target) (SourcePac
 				continue
 			}
 			if selected {
-				if tests {
-					out.TestFiles = append(out.TestFiles, file)
-				} else {
-					out.Files = append(out.Files, file)
-				}
+				out.addFile(file)
 			}
 		}
 	}
-	selectFiles(pkg.Files, false)
-	selectFiles(pkg.TestFiles, true)
 	if len(out.Files) == 0 && !source.HasErrors(diagnostics) {
 		diagnostics = append(diagnostics, workspaceDiagnostic("compiler.target.no_files", fmt.Sprintf("source package %q has no files for build tags", pkg.ModulePath)))
 	}

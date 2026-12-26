@@ -5,11 +5,77 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/target"
 	"github.com/d7z-team/mini-go/compiler/workspace"
 )
+
+func TestSingleAndBatchDocumentState(t *testing.T) {
+	e, uri := testEngine(t, "package main\n")
+	doc := e.Snapshot().documents[uri]
+	for _, op := range []string{"change", "close", "open"} {
+		if op == "open" {
+			if err := e.Open(doc.Identity, 3, doc.Text); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := e.Snapshot()
+		update := DocumentUpdate{Operation: op, Identity: doc.Identity, Version: 1, Text: doc.Text}
+		err := e.updateAndAnalyze(t.Context(), update)
+		batchErr := e.ApplyDocuments([]DocumentUpdate{update})
+		if err == nil || batchErr == nil || err.Error() != batchErr.Error() || e.Snapshot() != before {
+			t.Fatalf("%s: %v, %v", op, err, batchErr)
+		}
+	}
+	if err := e.ApplyDocuments([]DocumentUpdate{{Operation: "suspend", Identity: doc.Identity, Version: 5}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.ApplyDocuments([]DocumentUpdate{{Operation: "suspend", Identity: doc.Identity, Version: 2}}); !errors.Is(err, ErrVersionRollback) {
+		t.Fatalf("stale suspension: %v", err)
+	}
+	if err := e.Open(doc.Identity, 4, doc.Text); !errors.Is(err, ErrVersionRollback) {
+		t.Fatal(err)
+	}
+	if err := e.Change(uri, 5, []ContentChange{{Text: doc.Text}}); err != nil {
+		t.Fatal(err)
+	}
+	if recovered := e.Snapshot().documents[uri]; recovered.Suspended || recovered.Version != 5 || recovered.Text != doc.Text {
+		t.Fatal(recovered)
+	}
+}
+
+func TestChangeRollsBackOnResourceReadFailure(t *testing.T) {
+	const text = "package main\n"
+	index, err := workspace.IndexLibrary(fstest.MapFS{
+		"main.mgo": {Data: []byte(text)},
+		"data.txt": {Data: []byte("too large")},
+	}, "app")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := index.ForBuild(target.Target{}, workspace.Limits{MaxResourceBytes: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e, err := NewEngine(Config{Root: "app", Sources: sources})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uri, doc, _ := e.Snapshot().Document("app", "main.mgo")
+	if err := e.Open(doc.Identity, 1, text); err != nil {
+		t.Fatal(err)
+	}
+	before := e.Snapshot()
+	err = e.Change(uri, 2, []ContentChange{{Text: text + "//go:embed data.txt\nvar data string\n"}})
+	if err == nil || e.Snapshot() != before {
+		t.Fatalf("failed change published a new revision: %v", err)
+	}
+	if err := e.Change(uri, 2, []ContentChange{{Text: text + "func main() {}\n"}}); err != nil {
+		t.Fatalf("retry rejected: %v", err)
+	}
+}
 
 func TestCanceledChangeKeepsCommittedSnapshot(t *testing.T) {
 	engine, uri := testEngine(t, "package main\nfunc main() {}\n")

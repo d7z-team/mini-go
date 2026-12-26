@@ -18,7 +18,7 @@ func wrapper(value int) int { return target(value) }
 	if !result.OK() {
 		t.Fatalf("diagnostics = %#v", result.Diagnostics)
 	}
-	if function, _, ok := artifactFunctionByName(result.Artifact, result.Symbols, "wrapper"); ok {
+	if function, _, ok := artifactFunctionByName(result.Artifact, result.Cached.CopySymbols(), "wrapper"); ok {
 		for _, instruction := range functionOperations(t, function) {
 			if instruction.Op == ir.OpTailCallDirect {
 				return

@@ -162,6 +162,55 @@ type ReadWriter struct { *Reader }
 	}
 }
 
+func TestProjectedMethodsRespectEmbeddingDepth(t *testing.T) {
+	parsed := parser.ParseSource("app", "api.mgo", `package app
+type Leaf struct{}
+func (Leaf) M() int { return 1 }
+type Child struct { Leaf }
+type Other struct { Leaf }
+type Near struct {}
+func (*Near) M() string { return "near" }
+type Hides struct { Leaf; M int }
+type Ambiguous struct { Child; Other }
+type Picks struct { Child; Near }
+type Ptr *Leaf
+type Alias = *Leaf
+type Box[T any] struct{ A T }
+func (b Box[T]) M() T { return b.A }
+type Layer[T any] struct{ Box[T] }
+type Wrapper struct{ Layer[int] }
+type Contract interface{ M() int }
+`)
+	checked := CheckProgram(parsed.Program, check.AnalyzeOptions{})
+	if len(parsed.Diagnostics)+len(checked.Diagnostics) != 0 {
+		t.Fatal(parsed.Diagnostics, checked.Diagnostics)
+	}
+	want := map[string]string{
+		"Hides": "", "Ambiguous": "", "Picks": "function() String",
+		"Ptr": "", "Alias": "", "Wrapper": "function() Int",
+	}
+	info := checked.Checked.Info
+	contract, _ := info.Lookup(info.PackageScope, "Contract")
+	for _, decl := range ProjectPublicAPI(checked).Declarations {
+		sig, ok := want[decl.Name]
+		if !ok {
+			continue
+		}
+		if sig == "" && len(decl.Methods) != 0 || sig != "" && (len(decl.Methods) != 1 || decl.Methods[0].Name != "M" || decl.Methods[0].Type != sig) {
+			t.Errorf("%s: %+v", decl.Name, decl.Methods)
+		}
+		obj, _ := info.Lookup(info.PackageScope, decl.Name)
+		implements := info.Relations.Implements(obj.Type, contract.Type).OK
+		if implements != (decl.Name == "Wrapper" || decl.Name == "Alias") {
+			t.Errorf("%s implements Contract = %v", decl.Name, implements)
+		}
+		delete(want, decl.Name)
+	}
+	if len(want) != 0 {
+		t.Fatalf("unprojected: %v", want)
+	}
+}
+
 func TestCheckWorkspaceTracksEmbeddedResources(t *testing.T) {
 	sources := func(value, other string) workspace.MemorySourceSet {
 		set, err := workspace.NewMemorySourceSet([]workspace.SourcePackage{{

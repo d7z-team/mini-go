@@ -2,8 +2,6 @@ package bytecode
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"testing"
 )
@@ -57,8 +55,10 @@ func TestPackageArchiveValidationTracksContent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(changed.Artifact)
-	changed.ArtifactHash = hex.EncodeToString(sum[:])
+	if _, err := changed.Open(DefaultValidationLimits()); err == nil {
+		t.Fatal("accepted a different valid package under the original hash")
+	}
+	changed.ArtifactHash = sha256Hex(changed.Artifact)
 	if err := changed.Validate("example/main", entries); err == nil {
 		t.Fatal("stale proof accepted removed entry after hash recomputation")
 	}
@@ -66,8 +66,7 @@ func TestPackageArchiveValidationTracksContent(t *testing.T) {
 		t.Fatalf("clone mutation affected original: %v", err)
 	}
 	changed.Artifact[0] = '!'
-	sum = sha256.Sum256(changed.Artifact)
-	changed.ArtifactHash = hex.EncodeToString(sum[:])
+	changed.ArtifactHash = sha256Hex(changed.Artifact)
 	if err := changed.Validate("example/main", nil); err == nil {
 		t.Fatal("accepted malformed content with recomputed hash")
 	}

@@ -702,29 +702,6 @@ impl Instance {
         result
     }
 
-    pub fn set_environment(
-        &mut self,
-        clock: Arc<dyn crate::environment::Clock>,
-        entropy: Arc<dyn crate::environment::Entropy>,
-    ) -> Result<(), RuntimeError> {
-        if self.foreground.is_some()
-            || !self.running.frames.is_empty()
-            || !self.runnable.is_empty()
-            || !self.blocked.is_empty()
-            || !self.timers.is_empty()
-        {
-            return Err(RuntimeError::new(
-                "busy",
-                "environment",
-                "instance has live work",
-            ));
-        }
-        self.clock = clock;
-        self.uses_host_callbacks = true;
-        self.entropy = entropy;
-        Ok(())
-    }
-
     #[cfg(test)]
     pub(crate) fn guest_results(&self) -> &[Value] {
         &self.results
@@ -868,50 +845,6 @@ impl Instance {
         self.mark_scope_changed(task_id);
         self.running.transient_roots.clear();
         self.heap.flush_worker_lease()
-    }
-
-    /// Starts a binary ABI entry with an owned guest byte slice.
-    pub fn start_bytes(&mut self, entry: &str, bytes: &[u8]) -> Result<(), RuntimeError> {
-        if self.closed {
-            return Err(RuntimeError::new(
-                "closed",
-                "instance",
-                "instance is closed",
-            ));
-        }
-        if self.faulted {
-            return Err(RuntimeError::new(
-                "faulted",
-                "instance",
-                "instance execution failed",
-            ));
-        }
-        if self.foreground.is_some() {
-            return Err(RuntimeError::new("busy", "instance", "execution is active"));
-        }
-        self.admit_task()?;
-        if bytes.len() > self.limits.max_boundary_bytes
-            || bytes.len() as u64 > self.limits.max_guest_bytes
-        {
-            return Err(RuntimeError::new(
-                "boundary_limit",
-                "argument",
-                "byte argument exceeds instance limits",
-            ));
-        }
-        let argument = self.make_bytes(
-            TypeIdentity::Slice(std::sync::Arc::new(TypeIdentity::Primitive(
-                wire::PrimitiveUint8,
-            ))),
-            bytes.len(),
-            bytes.len(),
-            bytes,
-        )?;
-        let result = self.start_values(entry, vec![argument]);
-        if result.is_err() {
-            self.collect_at_boundary()?;
-        }
-        result
     }
 
     pub fn poll_steps(&mut self, count: usize) -> Result<PollStatus, RuntimeError> {

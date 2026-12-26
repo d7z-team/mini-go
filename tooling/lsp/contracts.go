@@ -72,11 +72,9 @@ func (s *ProtocolServer) changeContract(ctx context.Context, update language.Doc
 	case "change":
 		err = c.store.Change(id, update.Version, update.Changes)
 	case "suspend":
-		c.store.Suspend(id, update.Version)
-		delete(c.reports, id)
+		err = c.store.Suspend(id, update.Version)
 	case "close":
 		err = c.store.Delete(id)
-		delete(c.reports, id)
 	}
 	if err != nil {
 		s.mu.Unlock()
@@ -84,6 +82,7 @@ func (s *ProtocolServer) changeContract(ctx context.Context, update language.Doc
 	}
 	var reports []protocol.PublishDiagnosticsParams
 	if update.Operation == "close" || update.Operation == "suspend" {
+		delete(c.reports, id)
 		reports = append(reports, protocol.PublishDiagnosticsParams{URI: uri.URI(id), Diagnostics: []protocol.Diagnostic{}})
 	}
 	reports = append(reports, c.check(changed)...)

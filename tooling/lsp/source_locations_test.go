@@ -12,6 +12,14 @@ import (
 	"go.lsp.dev/uri"
 )
 
+func TestVirtualSourcesUseModuleIdentity(t *testing.T) {
+	w := Workspace{RootPath: t.TempDir(), ModulePath: "app"}
+	a, b := w.documentURI("depA", "common.mgo"), w.documentURI("depB", "common.mgo")
+	if a == b || uri.URI(a).IsFile() || uri.URI(b).IsFile() {
+		t.Fatalf("virtual source URIs %q, %q", a, b)
+	}
+}
+
 func TestRegisteredLibraryLocationsRemainReadOnly(t *testing.T) {
 	app, library := t.TempDir(), t.TempDir()
 	for _, item := range []struct{ root, source string }{{app, "package app\nimport \"rules\"\nfunc Value() int { return rules.Value() }\n"}, {library, "package rules\nfunc Value() int { return 42 }\n"}} {

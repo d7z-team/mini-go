@@ -34,6 +34,7 @@ func TestPackagePayloadSurvivesImageEncoding(t *testing.T) {
 			t.Fatal(err)
 		}
 		restored, err := decoded.Packages["example/main"].Open(DefaultValidationLimits())
+		clear(decoded.Packages["example/main"].Artifact)
 		if err != nil || restored.Hash() != pkg.Hash() || !bytes.Equal(restored.Encoded(), payload) {
 			t.Fatalf("package payload round trip: hash=%s err=%v", restored.Hash(), err)
 		}

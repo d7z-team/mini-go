@@ -26,6 +26,40 @@ test("FFI lease close matches the shared request and reply", async () => {
   assert.equal(Buffer.from(encodeRPCFfiResponse({ lease })).toString("hex"), reply.hex);
 });
 
+test("dynamic values and encoded scans agree on the shared wire corpus", async () => {
+  const cases = JSON.parse(
+    await readFile(new URL("../../../testdata/rpc/wire/values.json", import.meta.url), "utf8"),
+  );
+  const schema = new Schema();
+  for (const type of [" int64 ", "[] int64", "map[string]\tint64", "dynamic.\u00a0Type"]) {
+    assert.throws(() => new Schema([type]), { code: "invalid_argument" });
+    assert.throws(() => schema.encode([{ type, data: { kind: "nil" } }]));
+  }
+  for (const type of ["bool", "[]example.Enum"]) {
+    for (const types of [[], [type]])
+      assert.throws(() => new Schema(types).encode([{ type, data: { kind: "int", value: 1n } }]), {
+        code: "protocol",
+      });
+  }
+  assert.throws(() => new Schema(new Array(1)), { code: "invalid_argument" });
+  const type = "a".repeat(63) + "中";
+  const reference = { epoch: 1, objectId: 1, typeHash: type };
+  assert.throws(() => schema.encode([{ type, data: { kind: "wireResource", value: reference } }]), {
+    code: "protocol",
+  });
+  for (const item of cases) {
+    const bytes = Uint8Array.from(Buffer.from(item.hex, "hex"));
+    if (item.invalid) {
+      assert.throws(() => schema.decode(bytes), item.name);
+      assert.throws(() => schema.parse(bytes), item.name);
+    } else {
+      const values = schema.decode(bytes);
+      assert.deepEqual(schema.parse(bytes).values(), values, item.name);
+      assert.deepEqual(schema.encode(values), bytes, item.name);
+    }
+  }
+});
+
 test("binding schema preserves the shared wire corpus", async () => {
   const cases = JSON.parse(
     await readFile(new URL("../../../testdata/rpc/wire/schemas.json", import.meta.url), "utf8"),
@@ -190,7 +224,8 @@ test("65-fragment calls retain buffer ownership and share the data lane fairly",
     }
     for (const action of right.actions()) {
       if (action.kind === "providerCall") {
-        if (action.arguments.length === 0) {
+        const arguments_ = new Schema(action.valueTypes).parse(action.encoded).values();
+        if (arguments_.length === 0) {
           void right.providerComplete(
             action.id,
             [],
@@ -200,10 +235,10 @@ test("65-fragment calls retain buffer ownership and share the data lane fairly",
           );
           continue;
         }
-        providerSizes.push(action.arguments[0].data.value.byteLength);
+        providerSizes.push(arguments_[0].data.value.byteLength);
         void right.providerComplete(
           action.id,
-          action.arguments,
+          arguments_,
           undefined,
           { server: "test" },
           { complete: "yes" },

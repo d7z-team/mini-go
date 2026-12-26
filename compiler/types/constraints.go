@@ -25,8 +25,7 @@ func (r Relations) SatisfiesConstraint(argument, constraint TypeRef) (satisfies,
 		if r.View(ref).ComparableConstraint() {
 			return r.Comparable(argument).OK, true
 		}
-		source, sourceInterface := r.interfaceNode(argument)
-		if !r.implementsMethods(argument, source, sourceInterface, node.Methods).OK {
+		if !r.implementsMethods(argument, node.Methods).OK {
 			return false, true
 		}
 		active[ref] = true

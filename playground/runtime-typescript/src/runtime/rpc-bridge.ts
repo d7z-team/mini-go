@@ -290,7 +290,7 @@ export class RuntimeRPCBridge {
     invocation?: HostInvocation,
     reserveReply?: (want: number) => number,
   ): Promise<HostReply> {
-    let operation = "call";
+    let operation = invocation ? "call_" + invocation.ownership : "";
     if (!invocation && payload.byteLength <= limits.maxMessageBytes) {
       const prefix = new Decoder(payload, limits.maxMessageBytes);
       prefix.rawView();
@@ -342,7 +342,7 @@ export class RuntimeRPCBridge {
         throw new Error("invalid import method");
       request = {
         version: FFI_PROTOCOL,
-        operation: "call_" + invocation.ownership,
+        operation,
         target: "",
         lease: handle(invocation.lease),
         contract: { protocol: CONTRACT_PROTOCOL, methods: [] },
@@ -469,9 +469,10 @@ export class RuntimeRPCBridge {
           signal.removeEventListener("abort", abort);
         }
       }
-      case "call":
       case "call_data":
       case "call_owned": {
+        if ((request.operation === "call_data") !== Boolean(request.method.final))
+          throw new RPCError("invalid_argument", "MRPC delivery does not match method");
         const operation = this.allocateIdentity();
         const started = this.observer ? performance.now() : 0;
         let metrics: CallMetrics | undefined,
@@ -502,7 +503,7 @@ export class RuntimeRPCBridge {
           pending = result.result;
           metrics = result.metrics;
           if (metrics) metrics.stages.decode += decodeDuration;
-          if (request.operation === "call_data" && result.encoded.resources().length !== 0) {
+          if (request.method.final && result.encoded.resources().length !== 0) {
             throw Object.assign(new Error("data method returned a resource"), { code: "protocol" });
           }
           const encoding = this.observer ? performance.now() : 0;
@@ -511,7 +512,7 @@ export class RuntimeRPCBridge {
           };
           responseBytes = response.payload?.byteLength ?? 0;
           if (metrics) metrics.stages.encode += performance.now() - encoding;
-          if (request.operation === "call_owned") {
+          if (!request.method.final) {
             const id = this.allocateIdentity();
             if (
               this.results.size + this.deciding >= limits.maxPendingResults ||

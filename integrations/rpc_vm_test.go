@@ -117,6 +117,36 @@ func TestRPCPrecompiledImages(t *testing.T) {
 	}
 }
 
+func TestRPCDynamicDeliveryWithPendingResource(t *testing.T) {
+	main, err := os.ReadFile("testdata/execution/rpc_delivery/main.mgo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	program := prepareRPCProgram(t, "rpcfixture/delivery", string(main), cache.NewMemoryBackend(), "Main")
+	handler := &rpccheck.Laboratory{}
+	provider, err := service.NewLaboratoryProvider(handler)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := rpc.NewHost(rpc.HostOptions{Providers: []rpc.Provider{provider}, Limits: rpc.Limits{MaxPendingResults: 1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close()
+	instance, err := program.Instantiate(t.Context(), runtime.InstanceOptions{FFI: host})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer instance.Close()
+	result, err := instance.Call(t.Context(), "Main")
+	if err != nil || len(result.Values) != 1 {
+		t.Fatalf("dynamic call: %v, %v", result.Values, err)
+	}
+	if got, ok := result.Values[0].Int64(); !ok || got != 42 || handler.Released.Load() != 2 {
+		t.Fatalf("read = %v, released = %d", result.Values, handler.Released.Load())
+	}
+}
+
 func TestRPCPendingCallAndResourceSurviveInstancePatch(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
@@ -374,6 +404,11 @@ pending:
 
 func prepareRPCPatchProgram(t *testing.T, root, main string, backend cache.Backend) *runtime.Program {
 	t.Helper()
+	return prepareRPCProgram(t, root, main, backend, "WaitAndOpen", "ReadRetained", "CloseRetained")
+}
+
+func prepareRPCProgram(t *testing.T, root, main string, backend cache.Backend, entries ...string) *runtime.Program {
+	t.Helper()
 	read := func(path string) string {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -397,15 +432,13 @@ func prepareRPCPatchProgram(t *testing.T, root, main string, backend cache.Backe
 	if err != nil {
 		t.Fatal(err)
 	}
-	prepared, err := compiler.Prepare(compiler.Request{
-		Root: root, Sources: sources, CodeMode: compiler.CodeReloadable, Cache: cache.New(backend), EntryPoints: []compiler.EntryPoint{
-			{Name: "WaitAndOpen", ModulePath: root, Function: "WaitAndOpen"},
-			{Name: "ReadRetained", ModulePath: root, Function: "ReadRetained"},
-			{Name: "CloseRetained", ModulePath: root, Function: "CloseRetained"},
-		},
-	})
+	request := compiler.Request{Root: root, Sources: sources, CodeMode: compiler.CodeReloadable, Cache: cache.New(backend)}
+	for _, name := range entries {
+		request.EntryPoints = append(request.EntryPoints, compiler.EntryPoint{Name: name, ModulePath: root, Function: name})
+	}
+	prepared, err := compiler.Prepare(request)
 	if err != nil || !prepared.Checked.OK() || prepared.Image == nil {
-		t.Fatalf("prepare RPC patch program: %v %+v", err, prepared.Checked.Diagnostics)
+		t.Fatalf("prepare RPC program: %v %+v", err, prepared.Checked.Diagnostics)
 	}
 	program, err := runtime.LoadExecutionImage(*prepared.Image)
 	if err != nil {

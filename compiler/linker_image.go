@@ -137,11 +137,11 @@ func linkProgram(ctx context.Context, action cache.PrepareAction, packages map[s
 	if !includeSymbols {
 		return image, nil, nil
 	}
-	symbols, err := linkProgramSymbols(ctx, image, artifacts, packages, optimization)
+	symbols, err := linkProgramSymbols(ctx, image, packages, optimization)
 	return image, symbols, err
 }
 
-func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts map[string]ir.Artifact, source map[string]cache.CompiledPackage, optimization OptimizationLevel) (*ir.ProgramSymbols, error) {
+func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, source map[string]cache.CompiledPackage, optimization OptimizationLevel) (*ir.ProgramSymbols, error) {
 	symbols := ir.ProgramSymbols{
 		Format: ir.SymbolsFormat, Version: ir.SymbolsVersion, CompilerID: image.CompilerID,
 		ContractID: ir.SymbolsContract, ProgramHash: image.Hash, Optimization: uint8(optimization),
@@ -151,16 +151,11 @@ func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts 
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		artifact, ok := artifacts[modulePath]
-		if !ok {
-			var err error
-			artifact, err = ir.DecodeJSON(archive.Artifact)
-			if err != nil {
-				return nil, fmt.Errorf("decode linked package %s: %w", modulePath, err)
-			}
+		code, err := archive.Open(ir.DefaultValidationLimits())
+		if err != nil {
+			return nil, fmt.Errorf("open linked package %s: %w", modulePath, err)
 		}
-		pkg := retainPackageSymbols(source[modulePath].CopySymbols(), artifact)
-		pkg.CodeHash = archive.ArtifactHash
+		pkg := code.SymbolLayout().Retain(source[modulePath].CopySymbols())
 		symbols.Packages[modulePath] = pkg
 	}
 	var err error
@@ -172,31 +167,6 @@ func linkProgramSymbols(ctx context.Context, image ir.ExecutionImage, artifacts 
 		return nil, err
 	}
 	return &symbols, nil
-}
-
-func retainPackageSymbols(symbols ir.PackageSymbols, artifact ir.Artifact) ir.PackageSymbols {
-	functions := make(map[string]struct{}, len(artifact.Functions))
-	for _, function := range artifact.Functions {
-		functions[function.ID] = struct{}{}
-	}
-	globals := make(map[string]struct{}, len(artifact.Globals))
-	for _, global := range artifact.Globals {
-		globals[global.ID] = struct{}{}
-	}
-	out := symbols
-	out.Functions = make([]ir.FunctionSymbols, 0, len(artifact.Functions))
-	for _, function := range symbols.Functions {
-		if _, ok := functions[function.ID]; ok {
-			out.Functions = append(out.Functions, function)
-		}
-	}
-	out.Globals = make([]ir.GlobalSymbol, 0, len(artifact.Globals))
-	for _, global := range symbols.Globals {
-		if _, ok := globals[global.ID]; ok {
-			out.Globals = append(out.Globals, global)
-		}
-	}
-	return out
 }
 
 func retainReachableModules(ctx context.Context, source map[string]cache.CompiledPackage, root string) (map[string]cache.CompiledPackage, error) {

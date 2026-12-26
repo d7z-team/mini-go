@@ -102,10 +102,6 @@ func (r Result) CopyArtifacts() map[string]ir.Artifact {
 
 type compiledPackage struct {
 	Cached      cache.CompiledPackage
-	Artifact    ir.Artifact
-	Symbols     ir.PackageSymbols
-	Checked     check.CheckedProgram
-	ExportData  cache.PackageData
 	Diagnostics []source.Diagnostic
 }
 
@@ -133,7 +129,7 @@ func (c *workspaceCompiler) compileParsedPackage(parsed workspace.OwnedPackage, 
 	sourceProgram := sourceChecked.Program
 	semanticDiagnostics := sourceChecked.Info.Diagnostics
 	if len(semanticDiagnostics) != 0 {
-		return compiledPackage{Checked: sourceChecked, Diagnostics: boundedDiagnostics(semanticDiagnostics, limits.MaxDiagnostics)}, nil
+		return compiledPackage{Diagnostics: boundedDiagnostics(semanticDiagnostics, limits.MaxDiagnostics)}, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return compiledPackage{}, err
@@ -205,7 +201,7 @@ func (c *workspaceCompiler) compileParsedPackage(parsed workspace.OwnedPackage, 
 	if err != nil {
 		return compiledPackage{}, err
 	}
-	return compiledPackage{Cached: cached, Artifact: artifact, Symbols: symbols, Checked: sourceChecked, ExportData: data}, nil
+	return compiledPackage{Cached: cached}, nil
 }
 
 // optimizePackage records the exact bodies and effects used for O2 cache lookup.

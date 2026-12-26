@@ -69,21 +69,25 @@ impl Entropy for Environment {
     }
 }
 
-fn run_package(vector: &Vector, bridge: &dyn mini_go::ffi::Bridge) -> Result<(), RuntimeError> {
+fn run_package(vector: &Vector, bridge: Arc<dyn mini_go::ffi::Bridge>) -> Result<(), RuntimeError> {
     let program = Arc::new(Program::load(
         vector.image.get().as_bytes(),
         LoadLimits::default(),
     )?);
-    let mut instance = Instance::with_bridge(
-        program,
-        ExecutionLimits {
-            max_steps: 100_000_000,
-            ..ExecutionLimits::default()
-        },
-        bridge,
-    )?;
     let environment = Arc::new(Environment::default());
-    instance.set_environment(environment.clone(), environment.clone())?;
+    let mut instance = Instance::with_options(
+        program,
+        &mini_go::InstanceOptions {
+            limits: ExecutionLimits {
+                max_steps: 100_000_000,
+                ..ExecutionLimits::default()
+            },
+            bridge: Some(bridge),
+            clock: Some(environment.clone()),
+            entropy: environment.clone(),
+            ..Default::default()
+        },
+    )?;
     instance.start("default", &[])?;
     let wake = instance.wake();
     let mut last_progress = Instant::now();
@@ -188,7 +192,7 @@ fn current_standard_library_tests_execute_with_actual_go_providers() {
         .expect("run make test-interop to build the Go provider broker");
     run_standard_library(|vector| {
         let bridge = broker::BrokerBridge::new(&broker_path)?;
-        run_package(vector, &bridge)
+        run_package(vector, Arc::new(bridge))
     });
 }
 
@@ -209,7 +213,7 @@ fn current_standard_library_tests_execute_with_native_rust_providers() {
                     .build(),
             )
             .unwrap();
-        let result = run_package(vector, host.as_ref());
+        let result = run_package(vector, host.clone());
         runtime.block_on(host.shutdown()).unwrap();
         result
     });

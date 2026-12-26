@@ -260,7 +260,7 @@ func loadPreparedSymbols(request Request, built Result, image ir.ExecutionImage,
 		symbols := cached.Symbols
 		return &symbols, nil
 	}
-	symbols, err := linkProgramSymbols(request.Context, image, nil, built.Packages, request.Optimization)
+	symbols, err := linkProgramSymbols(request.Context, image, built.Packages, request.Optimization)
 	if err != nil {
 		return nil, err
 	}

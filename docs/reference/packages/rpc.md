@@ -18,7 +18,6 @@ Package rpc provides the transport-neutral support used by generated MRPC client
   - [Client.Bind](#func-clientbind)
   - [Client.ByteChunk](#func-clientbytechunk)
   - [Client.Call](#func-clientcall)
-  - [Client.CallData](#func-clientcalldata)
   - [Client.CallEncoded](#func-clientcallencoded)
   - [Client.CallOwned](#func-clientcallowned)
   - [Client.Close](#func-clientclose)
@@ -372,20 +371,12 @@ ByteChunk returns the largest bounded byte slice for a write, allowing an option
 func (c *Client) Call(method Method, receiver *Resource, arguments []Value) ([]Value, error)
 ```
 
-Call invokes one method using canonical values generated from typed source.
-
-#### func Client.CallData
-
-```go
-func (c *Client) CallData(method Method, receiver *Resource, arguments []Value, binding ImportFunc) ([]Value, error)
-```
-
-CallData invokes a method whose declared results contain only data.
+Call invokes a bound method and accepts the fully decoded values.
 
 #### func Client.CallEncoded
 
 ```go
-func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *EncodedValues, owned bool, binding ImportFunc) (*CallResult, error)
+func (c *Client) CallEncoded(method Method, receiver *Resource, arguments *EncodedValues, binding ImportFunc) (*CallResult, error)
 ```
 
 CallEncoded invokes a generated method without constructing dynamic values.
@@ -393,10 +384,10 @@ CallEncoded invokes a generated method without constructing dynamic values.
 #### func Client.CallOwned
 
 ```go
-func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value, binding ImportFunc) (*CallResult, error)
+func (c *Client) CallOwned(method Method, receiver *Resource, arguments []Value) (*CallResult, error)
 ```
 
-CallOwned leaves returned resources pending until typed decoding succeeds.
+CallOwned leaves the result of a non-final method pending for Accept or Discard.
 
 #### func Client.Close
 

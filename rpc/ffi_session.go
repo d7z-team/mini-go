@@ -205,7 +205,11 @@ func (b *ffiSession) handleRequest(ctx context.Context, request ffiRequest) ffi.
 				response.Payload = w.data
 			}
 		}
-	case "call", "call_data", "call_owned":
+	case "call_data", "call_owned":
+		if (request.Operation == "call_data") != request.Method.Final {
+			err = StatusError{Code: CodeInvalidArgument, Message: "MRPC delivery does not match method"}
+			break
+		}
 		response.Payload, response.RequestID, release, err = b.call(ctx, request)
 	case "accept_result", "discard_result":
 		release, err = b.decideResult(ctx, request.Lease, request.RequestID, request.Operation == "accept_result")
@@ -357,6 +361,9 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 	call := Call{Method: request.Method, Receiver: request.Receiver, Encoded: arguments}
 	invoke := UnaryInvoker(routes.Call)
 	if len(b.interceptors) != 0 {
+		if _, err := routes.Route(request.Method); err != nil {
+			return nil, 0, nil, err
+		}
 		// An interceptor can outlive its lease while waiting to dispatch.
 		invoke = func(ctx context.Context, call Call) (*Result, error) {
 			current, err := b.lookupLease(request.Lease)
@@ -391,7 +398,7 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 			_ = result.Discard(context.Background())
 		}
 	}()
-	if request.Operation == "call_data" {
+	if request.Method.Final {
 		for range valueReferences(result.Values, result.Encoded) {
 			return nil, 0, nil, StatusError{Code: CodeProtocol, Message: "data method returned a resource"}
 		}
@@ -405,7 +412,7 @@ func (b *ffiSession) call(ctx context.Context, request ffiRequest) (retPayload [
 	if len(encoded) > RawCapacity(b.limits.MaxMessageBytes-ffiResponseHeader) {
 		return nil, 0, nil, errReplyCapacity
 	}
-	if request.Operation == "call_owned" {
+	if !request.Method.Final {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if b.closed || b.leases[request.Lease] == nil {

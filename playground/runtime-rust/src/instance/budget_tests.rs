@@ -152,7 +152,7 @@ fn internal_bytes_accept_unsigned_indices_and_sizes_without_host_boundary_charge
 }
 
 #[test]
-fn host_byte_input_still_obeys_boundary_byte_budget() {
+fn host_byte_input_charges_one_value_and_its_payload() {
     let bytes = json!({"kind": wire::Slice, "node": "bytes"});
     let program = super::test_helpers::program_with_artifact(|artifact| {
         artifact["type_table"] = json!({
@@ -175,21 +175,28 @@ fn host_byte_input_still_obeys_boundary_byte_budget() {
             ])
         }]);
     });
-    let mut vm = Instance::new(
-        program,
-        ExecutionLimits {
-            max_boundary_bytes: 18,
-            max_boundary_depth: 1,
-            max_boundary_elements: 1,
-            ..ExecutionLimits::default()
-        },
-    )
-    .unwrap();
-    let before = vm.heap_stats().live_objects;
-    let error = vm
-        .start("default", &[HostValue::bytes([1, 2, 3])])
-        .unwrap_err();
-    assert_eq!(error.code, "boundary_limit");
-    assert_eq!(vm.heap_stats().live_objects, before);
-    vm.close().unwrap();
+    for bytes in [&[][..], &[0, 1, 255]] {
+        let cost = 16 + bytes.len();
+        for (limit, depth, elements) in [(cost - 1, 1, 1), (cost, 0, 1), (cost, 1, 0), (cost, 1, 1)]
+        {
+            let limits = ExecutionLimits {
+                max_boundary_bytes: limit,
+                max_boundary_depth: depth,
+                max_boundary_elements: elements,
+                ..ExecutionLimits::default()
+            };
+            let mut vm = Instance::new(program.clone(), limits).unwrap();
+            let before = vm.heap_stats().live_objects;
+            let result = vm.start("default", &[HostValue::bytes(bytes)]);
+            if limit < cost || depth == 0 || elements == 0 {
+                assert_eq!(result.unwrap_err().code, "boundary_limit");
+                assert_eq!(vm.heap_stats().live_objects, before);
+            } else {
+                result.unwrap();
+                assert_eq!(vm.poll_steps(16).unwrap(), PollStatus::Ready);
+            }
+            vm.close().unwrap();
+            assert_eq!(vm.heap_stats().live_bytes, 0);
+        }
+    }
 }

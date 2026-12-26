@@ -3,6 +3,8 @@ package compiler
 import (
 	"strings"
 	"testing"
+
+	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
 func TestCompileMutexMethodsUseRuntimeSynchronization(t *testing.T) {
@@ -19,7 +21,7 @@ func runtimeMutexUnlock(state *chan bool) { panic("intrinsic") }
 	if err != nil || !result.OK() {
 		t.Fatalf("compile: %v %#v", err, result.Diagnostics)
 	}
-	assembly, err := result.Disassemble()
+	assembly, err := ir.Disassemble(&result.Artifact)
 	if err != nil {
 		t.Fatal(err)
 	}

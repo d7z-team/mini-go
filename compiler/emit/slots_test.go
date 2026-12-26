@@ -13,6 +13,14 @@ import (
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
 )
 
+func allocateTestSlots(code *ir.MicroCode) error {
+	flow, err := ir.AnalyzeControlFlow(code)
+	if err != nil {
+		return err
+	}
+	return allocateSlots(code, flow)
+}
+
 func TestDirectLocalResultsPreserveAddressableStorageAndBoundaries(t *testing.T) {
 	integer := types.Builtin(types.PrimitiveInt)
 	for _, protected := range []string{"", "address", "capture", "rebind", "source boundary", "second use"} {
@@ -47,7 +55,7 @@ func TestDirectLocalResultsPreserveAddressableStorageAndBoundaries(t *testing.T)
 				}
 				return
 			}
-			if err := allocateSlots(&code); err != nil {
+			if err := allocateTestSlots(&code); err != nil {
 				t.Fatal(err)
 			}
 			if err := ir.ValidateMicroCode(&code, nil, ir.Local{ID: "sum", Type: integer}); err != nil {
@@ -205,7 +213,7 @@ func TestSlotLivenessClearsReferencesWhenBranchSkipsLastUse(t *testing.T) {
 		}
 		code.Instructions = append(code.Instructions, ir.MicroInstruction{Op: instruction.Op, Descriptor: index, Operands: uint32(pc)})
 	}
-	if err := allocateSlots(&code); err != nil {
+	if err := allocateTestSlots(&code); err != nil {
 		t.Fatal(err)
 	}
 	constants := []ir.Constant{
@@ -251,7 +259,7 @@ func TestSlotEntryReleaseTracksReferencesAcrossPredecessors(t *testing.T) {
 		}
 		code.Instructions = append(code.Instructions, ir.MicroInstruction{Op: instruction.Op, Descriptor: descriptor, Operands: uint32(pc)})
 	}
-	if err := allocateSlots(&code); err != nil {
+	if err := allocateTestSlots(&code); err != nil {
 		t.Fatal(err)
 	}
 	if err := ir.ValidateMicroCode(&code, []ir.Constant{{ID: "branch", Type: types.Builtin(types.PrimitiveBool), Value: json.RawMessage(`true`)}}); err != nil {
@@ -316,7 +324,7 @@ func Main() int { return Order() }
 					}
 				}
 			}
-			if err := allocateSlots(&code); err != nil {
+			if err := allocateTestSlots(&code); err != nil {
 				t.Fatal(err)
 			}
 			if err := ir.ValidateMicroCode(&code, artifact.Constants); err != nil {
@@ -387,7 +395,7 @@ func TestTemporaryPromotionPreservesStorageBoundaries(t *testing.T) {
 			if err := forwardLocalOperands(&code, &function, &table, nil); err != nil {
 				t.Fatal(err)
 			}
-			if err := allocateSlots(&code); err != nil {
+			if err := allocateTestSlots(&code); err != nil {
 				t.Fatal(err)
 			}
 			if err := ir.ValidateMicroCode(&code, nil, lowerLocals(function.Locals)...); err != nil {
@@ -488,7 +496,7 @@ func TestPrivateAggregateLocalForwardingPreservesEscapeBoundaries(t *testing.T) 
 			} else if returned.Kind != ir.OperandLocal {
 				t.Fatalf("private aggregate local was not forwarded across %s: %+v", boundary, returned)
 			}
-			if err := allocateSlots(&code); err != nil {
+			if err := allocateTestSlots(&code); err != nil {
 				t.Fatal(err)
 			}
 			if err := ir.ValidateMicroCode(&code, nil, lowerLocals(function.Locals)...); err != nil {

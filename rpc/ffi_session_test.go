@@ -52,7 +52,7 @@ func TestFFISessionRepeatedBindingCloseSharesOutcome(t *testing.T) {
 }
 
 func TestFFISessionOwnsLeaseAndCallsBoundRoute(t *testing.T) {
-	method := Method{ID: "example.echo::Echo.Call", Service: "example.echo::Echo", Name: "Call", ContractHash: testContractHash}
+	method := Method{ID: "example.echo::Echo.Call", Service: "example.echo::Echo", Name: "Call", ContractHash: testContractHash, Final: true}
 	provider := newTestProvider(t, method, func(_ context.Context, values []Value) ([]Value, error) { return values, nil })
 	binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
 	if err != nil {
@@ -69,7 +69,7 @@ func TestFFISessionOwnsLeaseAndCallsBoundRoute(t *testing.T) {
 		t.Fatalf("open = %#v", opened)
 	}
 	values, _ := EncodeValues([]Value{{Type: "string", Data: "hello"}}, Limits{})
-	called := invoke(ffiRequest{Operation: "call", Lease: opened.Lease, Method: method, Payload: values})
+	called := invoke(ffiRequest{Operation: "call_data", Lease: opened.Lease, Method: method, Payload: values})
 	decoded, err := DecodeValues(called.Payload, Limits{})
 	if err != nil || len(decoded) != 1 || decoded[0].Data != "hello" {
 		t.Fatalf("call = %#v, %v", called, err)
@@ -78,14 +78,14 @@ func TestFFISessionOwnsLeaseAndCallsBoundRoute(t *testing.T) {
 	if closed.Code != "" {
 		t.Fatalf("close = %#v", closed)
 	}
-	rejected := invoke(ffiRequest{Operation: "call", Lease: opened.Lease, Method: method, Payload: values})
+	rejected := invoke(ffiRequest{Operation: "call_data", Lease: opened.Lease, Method: method, Payload: values})
 	if rejected.Code != CodeUnavailable {
 		t.Fatalf("closed call = %#v", rejected)
 	}
 }
 
 func TestFFISessionRunsUnaryInterceptorsInDeclarationOrder(t *testing.T) {
-	method := Method{ID: "example.intercept::Service.Call", Service: "example.intercept::Service", Name: "Call", ContractHash: testContractHash}
+	method := Method{ID: "example.intercept::Service.Call", Service: "example.intercept::Service", Name: "Call", ContractHash: testContractHash, Final: true}
 	provider := newTestProvider(t, method, func(_ context.Context, values []Value) ([]Value, error) { return values, nil })
 	binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
 	if err != nil {
@@ -110,8 +110,17 @@ func TestFFISessionRunsUnaryInterceptorsInDeclarationOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response := invokeFFI(context.Background(), t, session, ffiRequest{Operation: "call", Lease: opened.Lease, Method: method, Payload: payload})
-	if response.Code != "" {
+	request := ffiRequest{Operation: "call_owned", Lease: opened.Lease, Method: method, Payload: payload}
+	if response := invokeFFI(t.Context(), t, session, request); response.Code != CodeInvalidArgument {
+		t.Fatalf("mismatched delivery = %#v", response)
+	}
+	request.Method.Final = false
+	if response := invokeFFI(t.Context(), t, session, request); response.Code != CodeUnavailable {
+		t.Fatalf("unbound method = %#v", response)
+	}
+	request.Operation, request.Method = "call_data", method
+	response := invokeFFI(t.Context(), t, session, request)
+	if response.Code != "" || response.RequestID != 0 {
 		t.Fatalf("call response = %#v", response)
 	}
 	want := []string{"first:before", "second:before", "second:after", "first:after"}
@@ -196,10 +205,13 @@ func TestFFISessionCloseLeaseReleasesAcceptedResources(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	called := invokeFFI(context.Background(), t, session, ffiRequest{Operation: "call", Lease: opened.Lease, Method: open, Payload: empty})
+	called := invokeFFI(context.Background(), t, session, ffiRequest{Operation: "call_owned", Lease: opened.Lease, Method: open, Payload: empty})
 	values, err := DecodeValues(called.Payload, Limits{})
 	if err != nil || len(values) != 1 || values[0].Resource == nil {
 		t.Fatalf("open resource = %#v, %v", called, err)
+	}
+	if reply := invokeFFI(t.Context(), t, session, ffiRequest{Operation: "accept_result", Lease: opened.Lease, RequestID: called.RequestID}); reply.Code != "" {
+		t.Fatal(reply)
 	}
 	closed := invokeFFI(context.Background(), t, session, ffiRequest{Operation: "close", Lease: opened.Lease})
 	if closed.Code != "" || resource.closes.Load() != 1 {
@@ -246,7 +258,7 @@ func TestFFISessionEnforcesSharedLeaseLimit(t *testing.T) {
 }
 
 func TestFFISessionRequestTimeoutCancelsProviderCall(t *testing.T) {
-	method := Method{ID: "example.slow::Slow.Wait", Service: "example.slow::Slow", Name: "Wait", ContractHash: testContractHash}
+	method := Method{ID: "example.slow::Slow.Wait", Service: "example.slow::Slow", Name: "Wait", ContractHash: testContractHash, Final: true}
 	provider := newTestProvider(t, method, func(ctx context.Context, _ []Value) ([]Value, error) {
 		<-ctx.Done()
 		return nil, ctx.Err()
@@ -267,7 +279,7 @@ func TestFFISessionRequestTimeoutCancelsProviderCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := invokeFFI(context.Background(), t, session, ffiRequest{
-		Operation: "call", Lease: opened.Lease, Method: method, Payload: payload, TimeoutNanos: int64(time.Millisecond),
+		Operation: "call_data", Lease: opened.Lease, Method: method, Payload: payload, TimeoutNanos: int64(time.Millisecond),
 	})
 	if response.Code != CodeDeadlineExceeded {
 		t.Fatalf("timed call = %#v", response)
@@ -447,7 +459,12 @@ func TestHostSessionAdmissionAndControlReserve(t *testing.T) {
 func TestHostCallObservationAcrossSessions(t *testing.T) {
 	ctx := t.Context()
 	m := Method{ID: "test::Service.Get", Service: "test::Service", Name: "Get", ContractHash: testContractHash}
-	p := newTestProvider(t, m, func(context.Context, []Value) ([]Value, error) { return nil, nil })
+	dataMethod := Method{ID: "test::Service.Read", Service: m.Service, Name: "Read", ContractHash: testContractHash, Final: true}
+	handler := func(context.Context, []Value) ([]Value, error) { return nil, nil }
+	p, err := NewProvider(MethodBinding{Method: m, Invoke: handler}, MethodBinding{Method: dataMethod, Invoke: handler})
+	if err != nil {
+		t.Fatal(err)
+	}
 	events := make(chan CallEvent, 8)
 	h, err := NewHost(HostOptions{Providers: []Provider{p}, Observer: func(e CallEvent) { events <- e }})
 	if err != nil {
@@ -461,8 +478,8 @@ func TestHostCallObservationAcrossSessions(t *testing.T) {
 			t.Fatal(err)
 		}
 		s := session.(*ffiSession)
-		lease := invokeFFI(ctx, t, s, ffiRequest{Operation: "open", Contract: testContract(m)}).Lease
-		request := ffiRequest{Operation: "call", Lease: lease, Method: m, Payload: []byte{0}}
+		lease := invokeFFI(ctx, t, s, ffiRequest{Operation: "open", Contract: testContract(m, dataMethod)}).Lease
+		request := ffiRequest{Operation: "call_data", Lease: lease, Method: dataMethod, Payload: []byte{0}}
 		if reply := invokeFFI(ctx, t, s, request); reply.Code != "" {
 			t.Fatal(reply)
 		}
@@ -471,7 +488,7 @@ func TestHostCallObservationAcrossSessions(t *testing.T) {
 			t.Fatal(data)
 		}
 		sessions[data.SessionID] = true
-		request.Operation = "call_owned"
+		request.Operation, request.Method = "call_owned", m
 		owned := invokeFFI(ctx, t, s, request)
 		if owned.Code != "" || owned.RequestID == 0 {
 			t.Fatal(owned)

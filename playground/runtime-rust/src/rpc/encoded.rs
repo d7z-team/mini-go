@@ -1,3 +1,4 @@
+use super::value::{check_value_kind, valid_type_name};
 use super::wire::{Decoder, Encoder};
 use super::{Limits, ResourceRef, Result, Schema, Status, Value};
 use std::collections::BTreeSet;
@@ -106,9 +107,7 @@ impl EncodedValues {
             }
             out.0.extend_from_slice(&self.data[last..span.start]);
             let start = out.0.len();
-            out.uint(reference.epoch);
-            out.uint(reference.object_id);
-            out.string(&reference.type_hash);
+            out.resource_ref(&reference);
             spans.push(ResourceSpan {
                 start,
                 end: out.0.len(),
@@ -193,19 +192,11 @@ impl Schema {
             elements: 0,
         })
     }
-    fn read_type<'a>(&'a self, wire: &mut Decoder<'_>) -> Result<std::borrow::Cow<'a, str>> {
-        if self.types.is_empty() {
-            return Ok(wire.string()?.into());
-        }
-        let slot = usize::try_from(wire.uint()?)
-            .map_err(|_| Status::protocol("RPC type slot overflow"))?;
-        self.types
-            .get(slot)
-            .map(|typ| typ.as_str().into())
-            .ok_or_else(|| Status::protocol("RPC type slot is not bound"))
-    }
     fn write_type(&self, wire: &mut Encoder, typ: &str) -> Result<()> {
         if self.types.is_empty() {
+            if !valid_type_name(typ) {
+                return Err(Status::protocol("invalid RPC type name"));
+            }
             wire.string(typ);
         } else {
             wire.uint(
@@ -297,8 +288,8 @@ impl Scanner<'_> {
         if depth > self.limits.max_value_depth || self.elements > self.limits.max_value_elements {
             return Err(Status::exhausted("RPC value structure limit exceeded"));
         }
-        let typ = self.source.read_type(&mut self.wire)?;
-        if typ.is_empty() || !expected.is_empty() && typ != expected {
+        let typ = self.wire.value_type(&self.source.types)?;
+        if !expected.is_empty() && typ != expected {
             return Err(Status::protocol("RPC encoded type mismatch"));
         }
         if let Some(target) = self.target {
@@ -318,25 +309,17 @@ impl Scanner<'_> {
         }
         let start = self.wire.position();
         let kind = ValueKind::try_from(self.wire.uint()?)?;
-        if typ == "bytestring" && !matches!(kind, ValueKind::Bytes)
-            || typ == "string" && !matches!(kind, ValueKind::String)
-        {
-            return Err(Status::protocol("invalid RPC string kind"));
-        }
-        let mut valid = true;
+        let number = if kind == ValueKind::Int {
+            self.wire.int()?
+        } else {
+            0
+        };
+        let (key, elem) = check_value_kind(&typ, kind, number)?;
         match kind {
-            ValueKind::Nil => {}
+            ValueKind::Nil | ValueKind::Int => {}
             ValueKind::Resource => {
                 let ref_start = self.wire.position();
-                let reference = ResourceRef {
-                    epoch: self.wire.uint()?,
-                    object_id: self.wire.uint()?,
-                    type_hash: self.wire.string()?,
-                };
-                reference.validate()?;
-                if depth != 0 || reference.type_hash != typ {
-                    return Err(Status::protocol("invalid RPC encoded resource"));
-                }
+                let reference = self.wire.value_resource(&typ, depth)?;
                 let end = self.wire.position();
                 let mapped_start = self
                     .out
@@ -349,114 +332,38 @@ impl Scanner<'_> {
                 });
             }
             ValueKind::Bool => {
-                valid = typ == "bool";
                 self.wire.bool()?;
             }
-            ValueKind::Int => {
-                let v = self.wire.int()?;
-                valid = matches!(typ.as_ref(), "int8" | "int16" | "int32" | "int64")
-                    || typ.contains('.') && i32::try_from(v).is_ok();
-            }
             ValueKind::Uint => {
-                valid = matches!(typ.as_ref(), "uint8" | "uint16" | "uint32" | "uint64");
                 self.wire.uint()?;
             }
             ValueKind::Float => {
-                valid = matches!(typ.as_ref(), "float32" | "float64");
                 self.wire.fixed(8)?;
             }
             ValueKind::Complex => {
-                valid = matches!(typ.as_ref(), "complex64" | "complex128");
                 self.wire.fixed(16)?;
             }
             ValueKind::String => {
-                valid = typ == "string";
                 std::str::from_utf8(self.wire.raw()?)
                     .map_err(|_| Status::protocol("invalid RPC UTF-8"))?;
             }
             ValueKind::Bytes => {
-                valid = typ == "[]uint8" || typ == "bytestring";
                 self.wire.raw()?;
             }
             ValueKind::Slice | ValueKind::Map | ValueKind::Struct | ValueKind::Optional => {
-                let mut key = "";
-                let elem;
-                match kind {
-                    ValueKind::Slice => {
-                        elem = typ
-                            .strip_prefix("[]")
-                            .filter(|_| typ != "[]uint8")
-                            .ok_or_else(|| Status::protocol("invalid RPC slice type"))?;
-                    }
-                    ValueKind::Optional => {
-                        elem = typ
-                            .strip_prefix("optional[")
-                            .and_then(|typ| typ.strip_suffix(']'))
-                            .ok_or_else(|| Status::protocol("invalid RPC optional type"))?;
-                    }
-                    ValueKind::Map => {
-                        let rest = typ
-                            .strip_prefix("map[")
-                            .ok_or_else(|| Status::protocol("invalid RPC map type"))?;
-                        let mut level = 1;
-                        let split = rest
-                            .char_indices()
-                            .find_map(|(i, ch)| {
-                                if ch == '[' {
-                                    level += 1;
-                                } else if ch == ']' {
-                                    level -= 1;
-                                }
-                                (level == 0).then_some(i)
-                            })
-                            .ok_or_else(|| Status::protocol("invalid RPC map type"))?;
-                        key = &rest[..split];
-                        elem = &rest[split + 1..];
-                        if key.is_empty() || elem.is_empty() {
-                            return Err(Status::protocol("invalid RPC map type"));
-                        }
-                    }
-                    _ => {
-                        elem = "";
-                        if matches!(
-                            typ.as_ref(),
-                            "bool"
-                                | "string"
-                                | "int8"
-                                | "int16"
-                                | "int32"
-                                | "int64"
-                                | "uint8"
-                                | "uint16"
-                                | "uint32"
-                                | "uint64"
-                                | "float32"
-                                | "float64"
-                                | "complex64"
-                                | "complex128"
-                        ) || typ.starts_with("[]")
-                            || typ.starts_with("map[")
-                            || typ.starts_with("optional[")
-                        {
-                            return Err(Status::protocol("invalid RPC message type"));
-                        }
-                    }
-                }
+                let width = if kind == ValueKind::Map { 2 } else { 1 };
                 let count = if kind == ValueKind::Optional {
                     1
                 } else {
                     self.wire
-                        .count(self.limits.max_value_elements - self.elements)?
+                        .count((self.limits.max_value_elements - self.elements) / width)?
                 };
                 self.copy_body(start)?;
                 let mut seen = BTreeSet::new();
                 for _ in 0..count {
                     if kind == ValueKind::Struct {
                         let start = self.wire.position();
-                        let id = self.wire.uint()?;
-                        if id == 0 || id > u32::MAX as u64 || !seen.insert(id) {
-                            return Err(Status::protocol("invalid RPC field ID"));
-                        }
+                        self.wire.field_id(&mut seen)?;
                         self.copy_body(start)?;
                     }
                     if kind == ValueKind::Map {
@@ -466,9 +373,6 @@ impl Scanner<'_> {
                 }
                 return Ok(());
             }
-        }
-        if !valid {
-            return Err(Status::protocol("RPC type and kind mismatch"));
         }
         self.copy_body(start)
     }
@@ -579,7 +483,7 @@ pub struct ValueDecoder<'a> {
 }
 impl ValueDecoder<'_> {
     pub fn kind(&mut self, typ: &str) -> Result<ValueKind> {
-        if self.schema.read_type(&mut self.wire)? != typ {
+        if self.wire.value_type(&self.schema.types)? != typ {
             return Err(Status::protocol("RPC typed value mismatch"));
         }
         ValueKind::try_from(self.wire.uint()?)
@@ -609,11 +513,7 @@ impl ValueDecoder<'_> {
         Ok(self.wire.raw()?.to_vec())
     }
     pub fn resource(&mut self) -> Result<ResourceRef> {
-        Ok(ResourceRef {
-            epoch: self.uint()?,
-            object_id: self.uint()?,
-            type_hash: self.string()?,
-        })
+        self.wire.resource_ref()
     }
     pub fn count(&mut self) -> Result<usize> {
         self.wire.count(self.limit)

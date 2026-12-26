@@ -86,6 +86,22 @@ async function harness(t) {
     sent,
     state,
     receive: (message) => receive(message),
+    call: (id, method, payload = {}) =>
+      receive({
+        kind: "providerCall",
+        id,
+        provider: sent.find((message) => message.kind === "publish").provider,
+        method,
+        encoded: Uint8Array.of(0),
+        valueTypes: [],
+        metadata: {},
+        requestBytes: 1,
+        peer: { identity: "peer", attributes: {} },
+        providerName: "test",
+        ...payload,
+      }),
+    result: (id) =>
+      eventually(() => sent.find((m) => m.kind === "providerResult" && m.call === id)),
     fail: (reason) => fail(reason),
   };
 }
@@ -130,28 +146,17 @@ test("typed provider encoding owns partial exports and rejects an expired call o
       return writer.finish();
     },
   });
-  const provider = h.sent.find((message) => message.kind === "publish").provider;
-  const call = (id, method) =>
-    h.receive({
-      kind: "providerCall",
-      id,
-      provider,
-      method,
-      arguments: [],
-      peer: { identity: "", attributes: {} },
-      providerName: "test",
-    });
+  const { call, result } = h;
+  call(60, "complete", { valueTypes: null });
+  assert.equal((await result(60)).error.code, "protocol");
+  assert.equal(h.connection.providerCalls.size, 0);
+  assert.equal(writer, undefined);
   call(61, "complete");
-  await eventually(() =>
-    h.sent.find((message) => message.kind === "providerResult" && message.call === 61),
-  );
+  await result(61);
   assert.throws(() => writer.reference(resource()), /call has finished/);
   assert.equal(h.connection.providerResources.size, 0);
   call(62, "partial");
-  const result = await eventually(() =>
-    h.sent.find((message) => message.kind === "providerResult" && message.call === 62),
-  );
-  assert.equal(result.error.code, "internal");
+  assert.equal((await result(62)).error.code, "internal");
   assert.equal(closes, 1);
   assert.equal(h.connection.providerResources.size, 0);
 });
@@ -285,22 +290,7 @@ test("provider resources settle, close once and reject late replies", async (t) 
       return [resource()];
     },
   });
-  const provider = h.sent.find((message) => message.kind === "publish").provider;
-  const call = (id, name) =>
-    h.receive({
-      kind: "providerCall",
-      id,
-      provider,
-      method: name,
-      arguments: [],
-      peer: { identity: "peer", attributes: {} },
-      providerName: "test",
-    });
-  const result = (id) =>
-    eventually(() =>
-      h.sent.find((message) => message.kind === "providerResult" && message.call === id),
-    );
-
+  const { call, result } = h;
   call(41, "discard");
   const discarded = await result(41);
   const discardedID = discarded.values[0].data.value;
@@ -381,19 +371,8 @@ test("provider resource close failures retain one cleanup result", async (t) => 
       return [providedResource(descriptor.typeHash, descriptor, {})];
     },
   });
-  const provider = h.sent.find((message) => message.kind === "publish").provider;
-  h.receive({
-    kind: "providerCall",
-    id: 61,
-    provider,
-    method: "open",
-    arguments: [],
-    peer: { identity: "peer", attributes: {} },
-    providerName: "test",
-  });
-  const result = await eventually(() =>
-    h.sent.find((message) => message.kind === "providerResult" && message.call === 61),
-  );
+  h.call(61, "open");
+  const result = await h.result(61);
   const resource = result.values[0].data.value;
   h.receive({ kind: "providerSettled", id: 61, retained: [resource] });
   for (const close of [62, 63]) {
@@ -428,19 +407,8 @@ test("forced termination releases retained provider resources once", async (t) =
       return [providedResource(descriptor.typeHash, descriptor, {})];
     },
   });
-  const provider = h.sent.find((message) => message.kind === "publish").provider;
-  h.receive({
-    kind: "providerCall",
-    id: 71,
-    provider,
-    method: "open",
-    arguments: [],
-    peer: { identity: "peer", attributes: {} },
-    providerName: "test",
-  });
-  const result = await eventually(() =>
-    h.sent.find((message) => message.kind === "providerResult" && message.call === 71),
-  );
+  h.call(71, "open");
+  const result = await h.result(71);
   h.receive({ kind: "providerSettled", id: 71, retained: [result.values[0].data.value] });
 
   h.connection.terminate(new RPCStatus("unavailable", "forced shutdown"));

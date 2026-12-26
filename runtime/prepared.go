@@ -432,7 +432,7 @@ func decodePreparedPayload[T any](inst ir.Instruction) (*T, error) {
 	return nil, fmt.Errorf("instruction payload %T does not match %T", inst.Payload, payload)
 }
 
-func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (preparedInstruction, error) {
+func prepareInstruction(inst ir.Instruction, data *preparedInstructionData) (preparedInstruction, error) {
 	op, ok := preparedOpcodes[inst.Op]
 	descriptor, dynamic := inst.OperationContract()
 	if dynamic {
@@ -450,10 +450,6 @@ func prepareInstruction(inst ir.Instruction, cold ...*preparedInstructionData) (
 		}
 	} else if !ok {
 		return preparedInstruction{}, fmt.Errorf("unknown opcode %q", inst.Op)
-	}
-	data := &preparedInstructionData{}
-	if len(cold) != 0 {
-		data = cold[0]
 	}
 	data.scalarOutput = -1
 	for index := range data.scalarInputs {

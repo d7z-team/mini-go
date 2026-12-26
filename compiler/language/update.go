@@ -57,17 +57,6 @@ func (e *Engine) ApplyDocuments(updates []DocumentUpdate) error {
 			delete(candidate.pinned, id.URI)
 			continue
 		}
-		doc, ok := candidate.store.Document(update.Identity.URI)
-		switch update.Operation {
-		case "open":
-			if ok && doc.Open && !doc.Suspended {
-				return errors.New("document is already open")
-			}
-		case "change", "close":
-			if !ok || !doc.Open {
-				return ErrDocumentNotFound
-			}
-		}
 		if err := candidate.applyDocument(update); err != nil {
 			return err
 		}
@@ -80,8 +69,7 @@ func (e *Engine) applyDocument(update DocumentUpdate) error {
 	uri := update.Identity.URI
 	switch update.Operation {
 	case "suspend":
-		e.store.Suspend(uri, update.Version)
-		return nil
+		return e.store.Suspend(uri, update.Version)
 	case "open":
 		if err := e.checkEditable(update.Identity); err != nil {
 			return err
@@ -127,18 +115,27 @@ func (e *Engine) CloseContext(ctx context.Context, uri DocumentURI) error {
 }
 
 func (e *Engine) updateAndAnalyze(ctx context.Context, update DocumentUpdate) error {
-	if ctx != nil && ctx.Err() != nil {
-		return ctx.Err()
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	candidate := e.Fork()
 	candidate.store = e.store.clone()
 	if err := candidate.applyDocument(update); err != nil {
 		return err
 	}
-	if err := candidate.Analyze(ctx); err != nil {
+	// Unlike a batch already accepted by ApplyDocuments, this edit can
+	// still be rolled back if its source view cannot be built.
+	snapshot, err := candidate.buildSnapshot(ctx, candidate.activeRoots())
+	if err != nil {
 		return err
 	}
-	e.store, e.snapshot = candidate.store, candidate.snapshot
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	e.store, e.snapshot = candidate.store, snapshot
 	return nil
 }
 
@@ -296,7 +293,9 @@ func (e *Engine) ReplaceWorkspace(ctx context.Context, config Config) (*Engine, 
 				return nil, err
 			}
 			if document.Suspended {
-				candidate.store.Suspend(document.Identity.URI, document.Version)
+				if err := candidate.store.Suspend(document.Identity.URI, document.Version); err != nil {
+					return nil, err
+				}
 			}
 		}
 	}

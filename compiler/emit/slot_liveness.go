@@ -19,20 +19,10 @@ type slotBlock struct {
 // allocateSlots conservatively extends intervals across CFG edges, then
 // reuses only temporaries of the same type. Addressable cells are not part of
 // this allocation domain. Release happens after instruction completion.
-func allocateSlots(code *ir.MicroCode, prepared ...*ir.ControlFlow) error {
+func allocateSlots(code *ir.MicroCode, flow *ir.ControlFlow) error {
 	count := len(code.Instructions)
 	if count == 0 {
 		return nil
-	}
-	var flow *ir.ControlFlow
-	if len(prepared) != 0 {
-		flow = prepared[0]
-	} else {
-		var err error
-		flow, err = ir.AnalyzeControlFlow(code)
-		if err != nil {
-			return err
-		}
 	}
 	blocks := make([]slotBlock, len(flow.Blocks))
 	owners := make([]int, count)

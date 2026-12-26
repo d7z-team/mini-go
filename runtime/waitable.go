@@ -15,8 +15,6 @@ type waitableResource struct {
 	Type                   vmType
 	ElemType               vmType
 	Capacity               int
-	Buffer                 []vmValue
-	bufferHead             int
 	Closed                 bool
 	managed                *managedWaitableStorage
 	mutex                  *mutexResource
@@ -107,8 +105,12 @@ func waitableCloseValue(module *moduleInstance, waitableValue vmValue) error {
 	if resource.Closed {
 		return newGuestPanic(errors.New("close of closed waitable"))
 	}
+	return resource.close()
+}
+
+func (resource *waitableResource) close() error {
 	if resource.managed != nil {
-		if err := resource.managed.setClosed(true); err != nil {
+		if err := resource.managed.close(); err != nil {
 			return err
 		}
 	}
@@ -125,30 +127,16 @@ func waitableCapValue(resource *waitableResource) vmValue {
 }
 
 func (resource *waitableResource) bufferLen() int {
-	if resource == nil {
+	if resource == nil || resource.managed == nil {
 		return 0
 	}
-	if resource.managed != nil {
-		return resource.managed.length()
-	}
-	return len(resource.Buffer) - resource.bufferHead
+	return resource.managed.length()
 }
 
 func (resource *waitableResource) appendBuffer(value vmValue, batches ...*managedAllocationBatch) error {
-	if resource.managed != nil {
-		if err := resource.managed.append(value, batches...); err != nil {
-			return err
-		}
-		resource.notifySelections()
-		return nil
+	if err := resource.managed.append(value, batches...); err != nil {
+		return err
 	}
-	if resource.bufferHead > 0 && len(resource.Buffer) == cap(resource.Buffer) {
-		active := copy(resource.Buffer, resource.Buffer[resource.bufferHead:])
-		clear(resource.Buffer[active:])
-		resource.Buffer = resource.Buffer[:active]
-		resource.bufferHead = 0
-	}
-	resource.Buffer = append(resource.Buffer, value)
 	resource.notifySelections()
 	return nil
 }
@@ -164,13 +152,12 @@ func (resource *waitableResource) tryReceive(owner *channelSelection, batches ..
 	// A waiting sender on a full ring owns the vacated slot. Publish both
 	// sides together so a later send or close cannot overtake it.
 	var value vmValue
-	switch {
-	case resource.bufferLen() == 0:
+	if resource.bufferLen() == 0 {
 		if sender == nil {
 			return vmValue{}, false, nil
 		}
 		value = sender.value
-	case resource.managed != nil:
+	} else {
 		var replacement *vmValue
 		if sender != nil {
 			replacement = &sender.value
@@ -179,20 +166,6 @@ func (resource *waitableResource) tryReceive(owner *channelSelection, batches ..
 		value, err = resource.managed.pop(replacement, batches...)
 		if err != nil {
 			return vmValue{}, false, err
-		}
-	default:
-		queued := resource.Buffer[resource.bufferHead:]
-		value = queued[0]
-		if sender != nil {
-			copy(queued, queued[1:])
-			queued[len(queued)-1] = sender.value
-		} else {
-			queued[0] = vmValue{}
-			resource.bufferHead++
-			if resource.bufferHead == len(resource.Buffer) {
-				resource.Buffer = resource.Buffer[:0]
-				resource.bufferHead = 0
-			}
 		}
 	}
 	if sender != nil {

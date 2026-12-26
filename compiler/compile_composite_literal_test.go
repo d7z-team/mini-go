@@ -74,7 +74,7 @@ func Main() int {
 	if !result.OK() {
 		t.Fatalf("compile diagnostics: %#v", result.Diagnostics)
 	}
-	function, _, ok := artifactFunctionByName(result.Artifact, result.Symbols, "Main")
+	function, _, ok := artifactFunctionByName(result.Artifact, result.Cached.CopySymbols(), "Main")
 	if !ok {
 		t.Fatal("Main not found")
 	}

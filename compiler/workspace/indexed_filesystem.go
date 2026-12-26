@@ -150,11 +150,13 @@ func buildIndex(set SourceSet, module string) *IndexedSourceSet {
 		if owner, ok := s.owner[module]; ok {
 			return buildIndex(s.sets[owner], module)
 		}
+		var closest *IndexedSourceSet
 		for _, set := range s.sets {
-			if index := buildIndex(set, module); index != nil {
-				return index
+			if index := buildIndex(set, module); index != nil && (closest == nil || len(index.modulePath) > len(closest.modulePath)) {
+				closest = index
 			}
 		}
+		return closest
 	case *IndexedSourceSet:
 		if s.build != nil && (module == s.modulePath || strings.HasPrefix(module, s.modulePath+"/") || s.modulePath == "") {
 			return s
@@ -242,7 +244,7 @@ func (s *IndexedSourceSet) loadPackage(modulePath string, tests bool, buffers ma
 		pkg.addFile(source.File{Path: name, Text: string(file.Data)})
 	}
 	for _, change := range buffers {
-		if change.ModulePath == modulePath && !change.Deleted {
+		if change.ModulePath == modulePath && !change.Deleted && (tests || !isTestFile(change.Path)) {
 			pkg.addFile(source.File{Path: change.Path, Text: change.Text})
 		}
 	}
@@ -295,6 +297,15 @@ func (s *IndexedSourceSet) read(name string) (ResourceFile, error) {
 	return file, nil
 }
 
+func (pkg *SourcePackage) addResourceChanges(buffers map[string]SourceChange, prefix string, patterns EmbedPatterns) {
+	for name, change := range buffers {
+		rel, ok := strings.CutPrefix(name, prefix)
+		if ok && !change.Deleted && (patterns == nil || patterns.Matches(rel)) {
+			pkg.Resources = append(pkg.Resources, ResourceFile{Path: rel, Data: []byte(change.Text), Hash: source.HashText(change.Text)})
+		}
+	}
+}
+
 // The index is shared by file selection, overlays and both test variants.
 // A build only opens resources named by a selected declaration.
 func (s *IndexedSourceSet) resources(pkg *SourcePackage, buffers map[string]SourceChange) error {
@@ -332,11 +343,7 @@ func (s *IndexedSourceSet) resources(pkg *SourcePackage, buffers map[string]Sour
 		}
 		// Editor overlays are also the source of truth for explicitly embedded
 		// .mgo files, including files that have not yet been saved.
-		for name, change := range buffers {
-			if rel, ok := strings.CutPrefix(name, prefix); ok && !change.Deleted && patterns.Matches(rel) {
-				pkg.Resources = append(pkg.Resources, ResourceFile{Path: rel, Data: []byte(change.Text), Hash: source.HashText(change.Text)})
-			}
-		}
+		pkg.addResourceChanges(buffers, prefix, patterns)
 		if s.entries == nil {
 			tree, err := fs.Sub(s.tree, directory)
 			if err != nil {

@@ -15,7 +15,6 @@ type ffiProviderEvent struct {
 }
 
 type ffiProviderOutcome struct {
-	values  []Value
 	encoded *EncodedValues
 	err     error
 }
@@ -159,7 +158,7 @@ type ffiProviderLease struct {
 
 func (l *ffiProviderLease) Invoke(ctx context.Context, method Method, arguments []Value) (*ProviderResult, error) {
 	result, err := l.invoke(ctx, method, arguments, nil)
-	if err == nil && result.Encoded != nil {
+	if err == nil {
 		result.Values, err = result.Encoded.Values()
 		result.Encoded = nil
 	}
@@ -281,9 +280,9 @@ func (p *ffiProvider) providerResult(ctx context.Context, outcome ffiProviderOut
 	if outcome.err != nil {
 		return nil, outcome.err
 	}
-	refs := valueReferences(outcome.values, outcome.encoded)
+	refs := outcome.encoded.Resources()
 	if len(refs) == 0 {
-		return &ProviderResult{Values: outcome.values, Encoded: outcome.encoded}, nil
+		return &ProviderResult{Encoded: outcome.encoded}, nil
 	}
 	transferred := make(map[ResourceRef]Value)
 	if exporter, ok := ctx.Value(callExporterKey{}).(*routeExporter); ok {
@@ -319,16 +318,8 @@ func (p *ffiProvider) providerResult(ctx context.Context, outcome ffiProviderOut
 		}
 		transferred[guestRef] = exported
 	}
-	if outcome.encoded != nil {
-		encoded, err := outcome.encoded.MapResources(func(ref ResourceRef) (ResourceRef, error) { return *transferred[ref].Resource, nil })
-		return &ProviderResult{Encoded: encoded}, err
-	}
-	for index, value := range outcome.values {
-		if value.Resource != nil {
-			outcome.values[index] = transferred[*value.Resource]
-		}
-	}
-	return &ProviderResult{Values: outcome.values}, nil
+	encoded, err := outcome.encoded.MapResources(func(ref ResourceRef) (ResourceRef, error) { return *transferred[ref].Resource, nil })
+	return &ProviderResult{Encoded: encoded}, err
 }
 
 func (p *ffiProvider) accept(ctx context.Context) (ffiProviderEvent, error) {

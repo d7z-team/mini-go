@@ -1,7 +1,7 @@
 package runtime
 
 import (
-	"encoding/json"
+	"strings"
 	"testing"
 
 	ir "github.com/d7z-team/mini-go/runtime/bytecode"
@@ -19,7 +19,8 @@ func TestLoaderValidatesSlotDestinationsForStructuredAndJSONInputs(t *testing.T)
 	attachRuntimeTestTypeNodes(&artifact)
 	for _, destination := range []uint32{0, 1, 0} {
 		artifact.Functions[0].Code.Operands[0].Outputs[0] = destination
-		data, err := json.Marshal(artifact)
+		// Encode the malformed slot too, so both loaders validate it themselves.
+		data, _, err := ir.EncodeValidatedJSONAndHash(&artifact)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,8 +32,8 @@ func TestLoaderValidatesSlotDestinationsForStructuredAndJSONInputs(t *testing.T)
 				loaded, err = newLoader().load(artifact)
 			}
 			if destination == 1 {
-				if err == nil {
-					t.Fatal("out-of-range destination accepted")
+				if err == nil || !strings.Contains(err.Error(), "output slot out of range") {
+					t.Fatalf("invalid destination, JSON=%t: %v", jsonInput, err)
 				}
 				continue
 			}

@@ -156,15 +156,16 @@ try {
 `clock: { seconds: 123n, nanoseconds: 0 }` 指定起点。两者都优先于远端授时。
 
 远端授时需从 `@d7z-team/mini-go/rpc` 导入 `ClockContract`，并传入 `{ rpcUrl, fallbackContracts: [ClockContract] }`。
-初始镜像含取时指令时，Worker 在模块初始化前采样一次，后续使用 `performance.now()` 推进。
+初始镜像含取时指令时，Worker 在模块初始化前采样一次，随后按实例的单调时间推进。
 热更新、服务缺失和失败处理见[实例时钟](../../USAGE.md#实例时钟)。
 
 ## MRPC
 
-`createRuntime` 的 `rpcUrl` 在 VM Worker 内建立 MRPC 会话。指定 `fallbackContracts` 后，仅列出的方法可绑定，业务契约也需同时列出。
-空列表禁用所有回退绑定。若远端开放[进程服务](../../USAGE.md#外部命令)，`os/exec` 发起的命令在服务端运行。
+`createRuntime` 的 `rpcUrl` 在 VM Worker 内建立 MRPC 会话，默认可绑定远端业务服务和[进程服务](../../USAGE.md#外部命令)。
+绑定远端进程服务后，`os/exec` 在服务端运行命令。[远端授时](#实例时钟)需显式授权。
+指定 `fallbackContracts` 后，仅允许与列表中契约精确匹配的方法，空数组禁用回退。
 
-`maxFfiBytes` 同时约束在途路由、请求和回复，默认 8 MiB。`maxFfiResultBytes` 另外限制单次回复。
+`limits.maxFfiBytes` 限制在途路由、请求和回复的总大小，`limits.maxFfiResultBytes` 限制单次回复。两者默认均为 8 MiB。
 `rpcObserver` 接收分阶段的调用事件，耗时单位为毫秒。用 `sessionId` 与 `callId` 关联调用和结果决定。
 
 独立连接、绑定生成与调用示例见 [RPC 指南](../../RPC.md#typescript--javascript)。

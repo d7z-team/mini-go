@@ -66,8 +66,9 @@ map 键可用 `string`、`bool` 或固定宽度整数。需要二进制键时，
 生成客户端和 provider 直接使用绑定的类型表读写字节。低层接口可用 `Schema` 校验载荷并取得
 `EncodedValues`，需要逐项处理时再构造动态值。解析成功后调用方可以复用原输入缓冲区。
 Go 和 Mini-Go 的 `Bytes()`、TypeScript 的 `bytes()` 返回独立副本，Rust 的 `bytes()` 返回只读借用。
-TypeScript 的 `Schema.parse` 只复制传入视图的字节范围，适用于 Node.js 的 `Buffer` 子视图。
-资源引用仍由所属绑定管理。生成的 map 解码器会拒绝重复键。
+
+类型表与内联类型名均使用非空、无空白字符的 UTF-8 原文。容器元素须匹配声明类型，命名枚举使用有符号 32 位整数。
+生成的 map 解码器会拒绝重复键。
 
 ## Mini-Go 调用 Go
 
@@ -231,14 +232,18 @@ Go 宿主在 `rpc.HostOptions.PublishProvider` 回调中发布服务并返回撤
 Go handler 返回 `rpc.StatusError`，Mini-Go handler 使用 `rpc.NewError`。调用方用 `rpc.CodeOf` 判断[状态码](rpc/status.go)。
 
 Mini-Go 的 `ClientOptions.TimeoutNanoseconds`、Go 的 `context`、TypeScript 的 `timeoutMs` 或
-`AbortSignal` 约束调用方发起的操作。Mini-Go 超时逐次应用于绑定、调用和决定。已有总期限时，每跳只传递剩余时间。
+`AbortSignal` 约束调用方发起的操作。Mini-Go 对绑定、调用、确认结果、释放资源和关闭绑定分别计时，丢弃待决结果时不使用该超时。
+已有总期限时，每跳只传递剩余时间。
 超时或断线后业务可能已生效，框架不会自动重试有副作用的调用。
 
 资源属于创建它的绑定和服务实例。使用后显式关闭资源客户端，断线重连后重新绑定和创建资源。
 同一回复中的多个引用经过 Router 转发后仍指向同一资源。
 
-- **生成绑定**中，Go handler 成功返回资源后，绑定负责导出。生成客户端对纯数据接收终态结果（Final），对含资源的待决结果（Provisional）在解码成功后确认，失败时丢弃。
-- **低层接口**中，Go handler 用 `rpc.Export` 导出资源。直接使用 `RouteSet.Call` 时，对待决结果及时调用 `Accept` 或 `Discard`，释放名额和字节额度。
+生成客户端和 Mini-Go 的 `Client.Call` 按绑定方法交付结果。纯数据方法直接返回终态结果（Final），不占待决名额。
+可返回资源的方法产生待决结果（Provisional），客户端在解码成功后确认，失败时丢弃。
+
+- Mini-Go 需要自行接收待决资源时，用 `CallOwned(method, receiver, arguments)`。取得结果后用 `defer result.Discard()` 处理提前返回，解码成功后调用 `Accept`。
+- Go 的生成绑定负责导出 handler 返回的资源。使用低层接口时，handler 用 `rpc.Export` 导出资源，`RouteSet.Call` 的调用方用 `Accept` 或 `Discard` 结算待决结果。
 
 ## 元数据与观测
 
@@ -279,7 +284,7 @@ Go 和 Rust provider 可用 [`reserve_reply`](stdlib/host/os/types.mrpc) 为 Fin
 
 ## 远程连接与路由
 
-Endpoint 支持 `ws://`、`wss://` 和 `ws+unix:///绝对路径`。
+三端均支持 `ws://` 和 `wss://`。Unix 上的 Go 和 Rust 客户端还可用 `ws+unix:///绝对路径` 连接 Gateway。
 Router 按标签、亲和键和权重选择 provider。绑定后固定使用所选实例，需要重新选择时创建新客户端。
 
 在本地启动 Gateway。
@@ -294,7 +299,7 @@ mini-go gateway -listen ws://127.0.0.1:8080/rpc
 mini-go -C ./consumer run -rpc ws://127.0.0.1:8080/rpc .
 ```
 
-CLI 优先使用本地[进程服务](USAGE.md#外部命令)与[实例时钟](USAGE.md#实例时钟)。`-rpc` 提供本地未实现的服务绑定。
+CLI 用 `-rpc` 绑定本地未提供的业务服务。[进程服务](USAGE.md#外部命令)和[实例时钟](USAGE.md#实例时钟)由本地宿主提供。
 启用 `wss://` 监听时传入 `-tls-cert` 和 `-tls-key`。其他选项见 `mini-go gateway -h`。
 
 Go 应用用 `gateway.Dial` 创建 Endpoint，作为客户端 Binder 或 [Host 的回退服务](USAGE.md#宿主能力)，由创建方关闭。
@@ -333,6 +338,7 @@ try {
 
 `connectRPC` 在单独的 Worker 中建立连接。用 `connection.publish` 发布 `createGreeterProvider` 创建的服务。
 使用完毕后显式关闭资源和客户端，`connection.close()` 等待本地清理完成。
+自定义 RPC Worker 发送 [`providerCall`](playground/runtime-typescript/src/rpc/protocol.ts) 时，`encoded` 传入完整的 `Uint8Array` 参数载荷，`valueTypes` 按绑定槽位排列。内联类型用空数组，零参数载荷为 `Uint8Array.of(0)`。
 
 64 位整数映射为 `bigint`，map 使用 `Map` 或 `null`，缺省的 optional 值使用 `undefined`。
 见[字节类型映射](#契约与生成)与[浏览器部署](playground/runtime-typescript/README.md#浏览器部署)。

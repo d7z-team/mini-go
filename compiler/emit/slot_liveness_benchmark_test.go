@@ -35,7 +35,7 @@ func BenchmarkSlotLiveness(b *testing.B) {
 					}
 					code.Instructions = append(code.Instructions, ir.MicroInstruction{Op: ir.OpReturn, Operands: uint32(len(code.Operands))})
 					code.Operands = append(code.Operands, ir.RegisterFlow{Inputs: inputs})
-					if err := allocateSlots(&code); err != nil {
+					if err := allocateTestSlots(&code); err != nil {
 						b.Fatal(err)
 					}
 				}

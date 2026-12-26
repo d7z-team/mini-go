@@ -43,13 +43,27 @@ func (s *DocumentStore) Seed(identity DocumentIdentity, text string) error {
 }
 
 func (s *DocumentStore) Open(identity DocumentIdentity, version int, text string) error {
+	if doc, ok := s.documents[identity.URI]; ok && doc.Open {
+		if !doc.Suspended || doc.Identity != identity {
+			return errors.New("document is already open")
+		}
+		if version < doc.Version {
+			return ErrVersionRollback
+		}
+	}
 	return s.put(identity, version, text, true)
 }
 
 func (s *DocumentStore) Change(uri DocumentURI, version int, changes []ContentChange) error {
 	document, ok := s.documents[uri]
-	if !ok {
+	if !ok || !document.Open {
 		return ErrDocumentNotFound
+	}
+	if document.Suspended {
+		if len(changes) != 1 || changes[0].Range != nil {
+			return ErrInvalidPosition
+		}
+		return s.Open(document.Identity, version, changes[0].Text)
 	}
 	if version <= document.Version {
 		return ErrVersionRollback
@@ -86,21 +100,25 @@ func (s *DocumentStore) Change(uri DocumentURI, version int, changes []ContentCh
 
 func (s *DocumentStore) Close(uri DocumentURI, diskText string) error {
 	document, ok := s.documents[uri]
-	if !ok {
+	if !ok || !document.Open {
 		return ErrDocumentNotFound
 	}
 	return s.Seed(document.Identity, diskText)
 }
 
 // Suspend invalidates the last accepted text while a full replacement is pending.
-func (s *DocumentStore) Suspend(uri DocumentURI, version int) {
+func (s *DocumentStore) Suspend(uri DocumentURI, version int) error {
 	if d, ok := s.documents[uri]; ok {
+		if d.Open && version < d.Version {
+			return ErrVersionRollback
+		}
 		s.documents[uri] = Document{Identity: d.Identity, Open: true, Version: version, Suspended: true}
 	}
+	return nil
 }
 
 func (s *DocumentStore) Delete(uri DocumentURI) error {
-	if _, ok := s.documents[uri]; !ok {
+	if d, ok := s.documents[uri]; !ok || !d.Open {
 		return ErrDocumentNotFound
 	}
 	delete(s.documents, uri)

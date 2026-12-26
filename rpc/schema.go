@@ -1,9 +1,6 @@
 package rpc
 
-import (
-	"crypto/sha256"
-	"unicode/utf8"
-)
+import "crypto/sha256"
 
 // Schema is an immutable binding codec. Type identities are prepared once at
 // BIND and each value carries a small type slot on the wire.
@@ -44,7 +41,7 @@ func indexSchemaTypes(types []string, limit int) (map[string]uint64, error) {
 	}
 	slots := make(map[string]uint64, len(types))
 	for i, typ := range types {
-		if typ == "" || !utf8.ValidString(typ) {
+		if !validTypeName(typ) {
 			return nil, StatusError{Code: CodeInvalidArgument, Message: "invalid RPC schema type"}
 		}
 		if _, ok := slots[typ]; ok {

@@ -214,7 +214,7 @@ func Main(template *Template) { template.mu.Lock() }
 		t.Fatalf("expected no diagnostics, got %#v", result.Diagnostics)
 	}
 	artifact := result.Artifact
-	if function, _, ok := artifactFunctionByName(artifact, result.Symbols, "Main"); ok {
+	if function, _, ok := artifactFunctionByName(artifact, result.Cached.CopySymbols(), "Main"); ok {
 		for _, instruction := range functionOperations(t, function) {
 			if instruction.Op != ir.OpAddressOf {
 				continue

@@ -2,7 +2,8 @@ package bytecode
 
 import (
 	"bytes"
-	"encoding/json"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,20 +11,62 @@ import (
 
 const DefaultInputBytes int64 = 64 << 20
 
-// EncodeJSON returns the canonical JSON string carrying a binary package.
-// CanonicalJSON provides the expanded object representation for diagnostics.
+// EncodeJSON validates the artifact and encodes its binary package as a Base64 JSON string.
 func EncodeJSON(a *Artifact) ([]byte, error) {
-	data, _, err := EncodeJSONAndHash(a)
-	return data, err
+	if err := ValidateArtifact(a); err != nil {
+		return nil, err
+	}
+	return encodePackagePayload(a)
 }
 
+// Hash returns the SHA-256 digest of the bytes produced by EncodeJSON.
+func Hash(a *Artifact) (string, error) {
+	_, hash, err := EncodeJSONAndHash(a)
+	return hash, err
+}
+
+// HashValidated hashes build data that has already passed validation.
+func HashValidated(a *Artifact) (string, error) {
+	_, hash, err := EncodeValidatedJSONAndHash(a)
+	return hash, err
+}
+
+// EncodeJSONAndHash validates and encodes a package with its content digest.
+func EncodeJSONAndHash(a *Artifact) ([]byte, string, error) {
+	if err := ValidateArtifact(a); err != nil {
+		return nil, "", err
+	}
+	return EncodeValidatedJSONAndHash(a)
+}
+
+// EncodeValidatedJSONAndHash encodes a previously validated package with its content digest.
+func EncodeValidatedJSONAndHash(a *Artifact) ([]byte, string, error) {
+	data, err := encodePackagePayload(a)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, sha256Hex(data), nil
+}
+
+func sha256Hex(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// Only JSON whitespace outside the token is excluded from its identity.
+func trimJSONSpace(data []byte) []byte {
+	return bytes.Trim(data, " \n\t\r")
+}
+
+// DecodeJSON reads a package produced by EncodeJSON with the default limits.
 func DecodeJSON(data []byte) (Artifact, error) {
 	if int64(len(data)) > DefaultInputBytes {
 		return Artifact{}, inputByteLimit(DefaultInputBytes)
 	}
-	return decodeAndValidateJSON(data, DefaultValidationLimits())
+	return decodeArtifact(trimJSONSpace(data), DefaultValidationLimits(), nil)
 }
 
+// ReadJSON decodes a package from a bounded stream using the default limits.
 func ReadJSON(r io.Reader) (Artifact, error) {
 	return ReadJSONWithLimits(r, DefaultValidationLimits())
 }
@@ -41,7 +84,7 @@ func ReadJSONWithInputLimit(r io.Reader, limits ValidationLimits, maxBytes int64
 	if err != nil {
 		return Artifact{}, err
 	}
-	return decodeAndValidateJSON(data, limits)
+	return decodeArtifact(trimJSONSpace(data), limits, nil)
 }
 
 // ReadExecutionImage bounds and decodes the JSON envelope. The runtime loader
@@ -90,33 +133,12 @@ func inputByteLimit(maxBytes int64) error {
 	return newCodedValidationError(ValidationLimitExceeded, "input_bytes", fmt.Errorf("bytecode input byte limit exceeded: max %d", maxBytes))
 }
 
-func decodeAndValidateJSON(data []byte, limits ValidationLimits) (Artifact, error) {
-	artifact, err := decodeArtifactJSON(data)
+func decodeArtifact(data []byte, limits ValidationLimits, facts *packageFacts) (Artifact, error) {
+	artifact, err := decodePackagePayload(data)
 	if err != nil {
 		return Artifact{}, err
 	}
-	if err := ValidateArtifactWithLimits(&artifact, limits); err != nil {
-		return Artifact{}, err
-	}
-	return artifact, nil
-}
-
-func decodeArtifactJSON(data []byte) (Artifact, error) {
-	data = bytes.TrimSpace(data)
-	if len(data) != 0 && data[0] == '"' {
-		return decodePackagePayload(data)
-	}
-	var artifact Artifact
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&artifact); err != nil {
-		return Artifact{}, err
-	}
-	var extra any
-	if err := decoder.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return Artifact{}, errors.New("unexpected trailing JSON value")
-		}
+	if err := validateArtifact(&artifact, limits, facts); err != nil {
 		return Artifact{}, err
 	}
 	return artifact, nil

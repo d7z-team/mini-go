@@ -212,7 +212,10 @@ type Client struct {
 // NewClient creates a lazy MRPC client. It performs no host call until the
 // first method invocation.
 func NewClient(contract Contract, options ClientOptions) *Client {
-	return &Client{contract: contract, schema: NewSchema(contract.ValueTypes), options: options.Bind, timeoutNanoseconds: options.TimeoutNanoseconds}
+	schema := NewSchema(contract.ValueTypes)
+	contract.Methods = append([]Method(nil), contract.Methods...)
+	contract.ValueTypes = schema.types
+	return &Client{contract: contract, schema: schema, options: options.Bind, timeoutNanoseconds: options.TimeoutNanoseconds}
 }
 
 // Schema returns the immutable codec of this binding.
@@ -270,6 +273,9 @@ func (c *Client) ensureLease() (uint64, error) {
 	if c.lease != 0 {
 		return c.lease, nil
 	}
+	if c.schema.err != nil {
+		return 0, c.schema.err
+	}
 	response, err := callFFI(ffiRequest{Operation: "open", Contract: c.contract, Options: c.options}, c.timeoutNanoseconds)
 	if err != nil {
 		if errors.Is(err, ffi.ErrRouteUnavailable) {
@@ -317,19 +323,6 @@ func (c *Client) ByteChunk(withInt64 bool) (int, error) {
 		return 0, NewError("resource_exhausted", "RPC write arguments exceed binding capacity")
 	}
 	return n, nil
-}
-
-// Call invokes one method using canonical values generated from typed source.
-func (c *Client) Call(method Method, receiver *Resource, arguments []Value) ([]Value, error) {
-	result, err := c.CallOwned(method, receiver, arguments, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer result.Discard()
-	if err := result.Accept(); err != nil {
-		return nil, err
-	}
-	return result.Values, nil
 }
 
 // Release releases one remote resource. Repeated release is harmless.

@@ -80,9 +80,8 @@ export type RPCResponse =
       provider: number;
       resource?: number;
       method: string;
-      arguments: readonly RPCValue[];
-      encoded?: Uint8Array;
-      valueTypes?: readonly string[];
+      encoded: Uint8Array;
+      valueTypes: readonly string[];
       peer: { identity: string; attributes: Record<string, string> };
       providerName: string;
       metadata: Readonly<Record<string, string>>;

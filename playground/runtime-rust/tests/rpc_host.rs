@@ -201,8 +201,8 @@ async fn accepted_resources_follow_the_final_ffi_delivery_receipt() {
                         ..FfiRequest::default()
                     })
                     .lease;
-                let result = session.call(FfiRequest {
-                    operation: "call_owned".into(),
+                let mut request = FfiRequest {
+                    operation: "call_data".into(),
                     lease,
                     method: open,
                     payload: encode_values(
@@ -211,7 +211,12 @@ async fn accepted_resources_follow_the_final_ffi_delivery_receipt() {
                     )
                     .unwrap(),
                     ..FfiRequest::default()
-                });
+                };
+                let invalid = session.request(request.clone()).consume().unwrap();
+                let reply = FfiResponse::decode(&invalid, &Limits::default()).unwrap();
+                assert_eq!(reply.code, "invalid_argument");
+                request.operation = "call_owned".into();
+                let result = session.call(request);
                 let values = decode_values(&result.payload, &Limits::default()).unwrap();
                 let Data::Resource(reference) = &values[0].data else {
                     panic!("missing resource")
@@ -229,7 +234,7 @@ async fn accepted_resources_follow_the_final_ffi_delivery_receipt() {
                 }
                 let reply = session
                     .request(FfiRequest {
-                        operation: "call_owned".into(),
+                        operation: "call_data".into(),
                         lease,
                         method: add,
                         receiver: Some(reference.clone()),
@@ -243,6 +248,7 @@ async fn accepted_resources_follow_the_final_ffi_delivery_receipt() {
                     .consume()
                     .unwrap();
                 let reply = FfiResponse::decode(&reply, &Limits::default()).unwrap();
+                assert_eq!(reply.request_id, 0);
                 if consume {
                     assert!(reply.code.is_empty(), "{}", reply.message);
                 } else {

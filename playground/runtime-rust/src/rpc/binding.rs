@@ -503,6 +503,12 @@ impl RouteSet {
         )
         .await
     }
+    pub(crate) fn method_slot(&self, method: &Method) -> Result<u64> {
+        self.slots
+            .get(method)
+            .copied()
+            .ok_or_else(|| Status::new("unimplemented", "RPC method is not bound"))
+    }
     async fn invoke_prepared(
         &self,
         mut context: CallContext,
@@ -511,10 +517,7 @@ impl RouteSet {
     ) -> Result<PendingResult> {
         context.check()?;
         validate_metadata(&context.metadata)?;
-        context.slot = *self
-            .slots
-            .get(&call.method)
-            .ok_or_else(|| Status::new("unimplemented", "RPC method is not bound"))?;
+        context.slot = self.method_slot(&call.method)?;
         if let Some(want) = self.delivery.replies.get(&call.method) {
             let n = context
                 .reply_bytes

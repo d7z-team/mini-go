@@ -1,4 +1,4 @@
-import type { RPCFailure, RPCWorkerStats } from "./protocol";
+import type { RPCFailure, RPCResponse, RPCWorkerStats } from "./protocol";
 import {
   CONTRACT_PROTOCOL,
   ENDPOINT_PROTOCOL,
@@ -7,7 +7,7 @@ import {
   FRAGMENT_HEADER,
 } from "./protocol.generated";
 import { deferred, type Deferred } from "../deferred";
-import { EncodedValues, ValueEncoder, checkStringKind } from "./encoded";
+import { EncodedValues, ValueEncoder, ValueKind, checkValueKind, wireKinds } from "./encoded";
 import { CallObservation, type CallMetrics } from "./observation";
 import type { RPCBindOptions, RPCContract, RPCMethod, RPCPublishOptions, RPCValue } from "./types";
 
@@ -68,10 +68,31 @@ export const limits: Limits = {
   maxValueElements: 1_000_000,
 };
 
+function validTypeName(type: string): boolean {
+  return (
+    typeof type === "string" && type.length !== 0 && !/[\p{White_Space}\uD800-\uDFFF]/u.test(type)
+  );
+}
+
 interface ResourceReference {
   epoch: number;
   objectId: number;
   typeHash: string;
+}
+
+export function checkReference(reference: ResourceReference, type: string, depth: number): void {
+  if (
+    depth ||
+    !Number.isSafeInteger(reference.epoch) ||
+    reference.epoch <= 0 ||
+    !Number.isSafeInteger(reference.objectId) ||
+    reference.objectId <= 0 ||
+    reference.typeHash !== type ||
+    type.length > 64 ||
+    !validTypeName(type) ||
+    textEncoder.encode(type).length !== 64
+  )
+    throw new RPCError("protocol", "invalid RPC resource reference");
 }
 
 type WireData =
@@ -304,8 +325,14 @@ export class Encoder {
     if (/[\uD800-\uDFFF]/u.test(value)) throw new TypeError("invalid UTF-16 string");
     this.raw(textEncoder.encode(value));
   }
+  resourceRef(reference: ResourceReference): void {
+    this.uint(reference.epoch);
+    this.uint(reference.objectId);
+    this.string(reference.typeHash);
+  }
   type(value: string): void {
     if (!this.types) {
+      if (!validTypeName(value)) throw new RPCError("invalid_argument", "invalid RPC type name");
       this.string(value);
       return;
     }
@@ -348,7 +375,11 @@ export class Decoder {
     return this.offset;
   }
   type(): string {
-    if (!this.types) return this.string();
+    if (!this.types) {
+      const type = this.string();
+      if (!validTypeName(type)) throw new RPCError("protocol", "invalid RPC type name");
+      return type;
+    }
     const type = this.types[this.number()];
     if (type === undefined)
       throw new RPCError("protocol", "RPC type slot is not in the binding schema");
@@ -430,6 +461,20 @@ export class Decoder {
       throw new RPCError("protocol", "RPC element limit exceeded");
     return value;
   }
+
+  fieldID(seen: Set<number>): number {
+    const id = this.number();
+    if (!id || id > 0xffffffff || seen.has(id))
+      throw new RPCError("protocol", "invalid or duplicate RPC field ID");
+    seen.add(id);
+    return id;
+  }
+
+  resourceRef(type?: string, depth = 0): ResourceReference {
+    const reference = { epoch: this.number(), objectId: this.number(), typeHash: this.string() };
+    checkReference(reference, type ?? reference.typeHash, depth);
+    return reference;
+  }
 }
 
 function encodeMethod(encoder: Encoder, method: RPCMethod): void {
@@ -454,22 +499,11 @@ function decodeMethod(decoder: Decoder): RPCMethod {
 
 function encodeReference(encoder: Encoder, reference?: ResourceReference): void {
   encoder.bool(Boolean(reference));
-  if (!reference) return;
-  encoder.uint(reference.epoch);
-  encoder.uint(reference.objectId);
-  encoder.string(reference.typeHash);
+  if (reference) encoder.resourceRef(reference);
 }
 
 function decodeReference(decoder: Decoder): ResourceReference | undefined {
-  if (!decoder.bool()) return;
-  const reference = {
-    epoch: decoder.number(),
-    objectId: decoder.number(),
-    typeHash: decoder.string(),
-  };
-  if (!reference.epoch || !reference.objectId || reference.typeHash.length !== 64)
-    throw new RPCError("protocol", "invalid RPC resource reference");
-  return reference;
+  return decoder.bool() ? decoder.resourceRef() : undefined;
 }
 
 const emptyMethod: RPCMethod = {
@@ -812,82 +846,85 @@ function encodeValue(
   value: WireValue,
   depth: number,
   budget: { value: number },
+  expected = "",
 ): void {
   if (depth > limits.maxValueDepth || --budget.value < 0)
     throw new RPCError("resource_exhausted", "RPC value limit exceeded");
   encoder.type(value.type);
-  checkStringKind(value.type, value.data.kind);
+  if (expected && value.type !== expected)
+    throw new RPCError("protocol", "RPC element type mismatch");
+  const kind = wireKinds[value.data.kind];
+  const [keyType, element] = checkValueKind(
+    value.type,
+    kind,
+    value.data.kind === "int" ? value.data.value : 0n,
+  );
+  encoder.uint(kind);
   switch (value.data.kind) {
     case "nil":
-      encoder.uint(0);
       break;
     case "bool":
-      encoder.uint(1);
       encoder.bool(value.data.value);
       break;
     case "int":
-      encoder.uint(2);
       encoder.int(value.data.value);
       break;
     case "uint":
-      encoder.uint(3);
       encoder.uint(value.data.value);
       break;
     case "float":
-      encoder.uint(4);
       encoder.float(value.data.value);
       break;
     case "complex":
-      encoder.uint(5);
       encoder.float(value.data.value[0]);
       encoder.float(value.data.value[1]);
       break;
     case "string":
-      encoder.uint(6);
       encoder.string(value.data.value);
       break;
     case "bytes":
-      encoder.uint(7);
       encoder.raw(value.data.value);
       break;
     case "slice":
-      encoder.uint(8);
       encoder.uint(value.data.value.length);
-      for (const item of value.data.value)
-        encodeValue(encoder, item as WireValue, depth + 1, budget);
+      for (const item of value.data.value) encodeValue(encoder, item, depth + 1, budget, element);
       break;
     case "map": {
-      encoder.uint(9);
       encoder.uint(value.data.value.length);
+      if (value.data.value.length > budget.value / 2)
+        throw new RPCError("resource_exhausted", "RPC map limit exceeded");
       const entries = value.data.value.map((entry) => {
         const key = new Encoder(encoder.types);
-        encodeValue(key, entry.key as WireValue, depth + 1, budget);
-        return { key: key.result(), value: entry.value as WireValue };
+        encodeValue(key, entry.key, depth + 1, budget, keyType);
+        return { key: key.result(), value: entry.value };
       });
       entries.sort((left, right) => compareBytes(left.key, right.key));
       for (const entry of entries) {
         encoder.fixed(entry.key);
-        encodeValue(encoder, entry.value, depth + 1, budget);
+        encodeValue(encoder, entry.value, depth + 1, budget, element);
       }
       break;
     }
-    case "struct":
-      encoder.uint(10);
+    case "struct": {
+      if (value.data.value.length > budget.value)
+        throw new RPCError("resource_exhausted", "RPC field limit exceeded");
       encoder.uint(value.data.value.length);
+      let previous = 0;
       for (const field of [...value.data.value].sort((left, right) => left.id - right.id)) {
+        if (field.id <= previous || field.id > 0xffffffff)
+          throw new RPCError("protocol", "invalid or duplicate RPC field ID");
+        previous = field.id;
         encoder.uint(field.id);
-        encodeValue(encoder, field.value as WireValue, depth + 1, budget);
+        encodeValue(encoder, field.value, depth + 1, budget);
       }
       break;
+    }
     case "optional":
-      encoder.uint(11);
-      encodeValue(encoder, value.data.value as WireValue, depth + 1, budget);
+      encodeValue(encoder, value.data.value, depth + 1, budget, element);
       break;
     case "wireResource":
-      encoder.uint(12);
-      encoder.uint(value.data.value.epoch);
-      encoder.uint(value.data.value.objectId);
-      encoder.string(value.data.value.typeHash);
+      checkReference(value.data.value, value.type, depth);
+      encoder.resourceRef(value.data.value);
       break;
   }
 }
@@ -918,72 +955,70 @@ export function encodeRPCWireValues(values: readonly RPCWireValue[]): Uint8Array
   return encodeValues(values);
 }
 
-function decodeValue(decoder: Decoder, depth: number, budget: { value: number }): WireValue {
+function decodeValue(
+  decoder: Decoder,
+  depth: number,
+  budget: { value: number },
+  expected = "",
+): WireValue {
   if (depth > limits.maxValueDepth || --budget.value < 0)
     throw new RPCError("protocol", "RPC value limit exceeded");
   const type = decoder.type();
-  if (!type) throw new RPCError("protocol", "RPC value has no type");
+  if (expected && expected !== type) throw new RPCError("protocol", "RPC element type mismatch");
   const kind = decoder.number();
-  checkStringKind(type, kind);
+  const number = kind === ValueKind.Int ? decoder.int() : 0n;
+  const [key, element] = checkValueKind(type, kind, number);
   switch (kind) {
-    case 0:
+    case ValueKind.Nil:
       return { type, data: { kind: "nil" } };
-    case 1:
+    case ValueKind.Bool:
       return { type, data: { kind: "bool", value: decoder.bool() } };
-    case 2:
-      return { type, data: { kind: "int", value: decoder.int() } };
-    case 3:
+    case ValueKind.Int:
+      return { type, data: { kind: "int", value: number } };
+    case ValueKind.Uint:
       return { type, data: { kind: "uint", value: decoder.uint() } };
-    case 4:
+    case ValueKind.Float:
       return { type, data: { kind: "float", value: decoder.float() } };
-    case 5:
+    case ValueKind.Complex:
       return { type, data: { kind: "complex", value: [decoder.float(), decoder.float()] } };
-    case 6:
+    case ValueKind.String:
       return { type, data: { kind: "string", value: decoder.string() } };
-    case 7:
+    case ValueKind.Bytes:
       return { type, data: { kind: "bytes", value: decoder.bytes() } };
-    case 8: {
+    case ValueKind.Slice: {
       const count = decoder.count(budget.value);
       const value: WireValue[] = [];
       for (let index = 0; index < count; index++)
-        value.push(decodeValue(decoder, depth + 1, budget));
+        value.push(decodeValue(decoder, depth + 1, budget, element));
       return { type, data: { kind: "slice", value } };
     }
-    case 9: {
+    case ValueKind.Map: {
       const count = decoder.count(Math.floor(budget.value / 2));
       const value: Array<{ key: WireValue; value: WireValue }> = [];
       for (let index = 0; index < count; index++)
         value.push({
-          key: decodeValue(decoder, depth + 1, budget),
-          value: decodeValue(decoder, depth + 1, budget),
+          key: decodeValue(decoder, depth + 1, budget, key),
+          value: decodeValue(decoder, depth + 1, budget, element),
         });
       return { type, data: { kind: "map", value } };
     }
-    case 10: {
+    case ValueKind.Struct: {
       const count = decoder.count(budget.value);
       const value: Array<{ id: number; value: WireValue }> = [];
       const seen = new Set<number>();
       for (let index = 0; index < count; index++) {
-        const id = decoder.number();
-        if (!id || seen.has(id))
-          throw new RPCError("protocol", "invalid or duplicate RPC field ID");
-        seen.add(id);
+        const id = decoder.fieldID(seen);
         value.push({ id, value: decodeValue(decoder, depth + 1, budget) });
       }
       return { type, data: { kind: "struct", value } };
     }
-    case 11:
-      return { type, data: { kind: "optional", value: decodeValue(decoder, depth + 1, budget) } };
-    case 12: {
-      const reference = {
-        epoch: decoder.number(),
-        objectId: decoder.number(),
-        typeHash: decoder.string(),
+    case ValueKind.Optional:
+      return {
+        type,
+        data: { kind: "optional", value: decodeValue(decoder, depth + 1, budget, element) },
       };
-      if (!reference.epoch || !reference.objectId || reference.typeHash.length !== 64)
-        throw new RPCError("protocol", "invalid RPC resource value");
-      return { type, data: { kind: "wireResource", value: reference } };
-    }
+    case ValueKind.Resource:
+      return { type, data: { kind: "wireResource", value: decoder.resourceRef(type, depth) } };
     default:
       throw new RPCError("protocol", "unknown RPC value kind");
   }
@@ -1046,14 +1081,18 @@ export class Schema {
   constructor(types: readonly string[] = []) {
     if (types.length > limits.maxMethods)
       throw new RPCError("resource_exhausted", "RPC schema type limit exceeded");
-    if (
-      types.some((type) => !type || /[\uD800-\uDFFF]/u.test(type)) ||
-      new Set(types).size !== types.length
-    )
-      throw new RPCError("invalid_argument", "invalid RPC schema vocabulary");
-    this.identity = JSON.stringify(types);
-    this.types = types.length ? [...types] : undefined;
-    this.slots = types.length ? new Map(types.map((type, index) => [type, index])) : undefined;
+    const names = [...types];
+    if (names.length) {
+      const slots = new Map<string, number>();
+      for (const type of names) {
+        if (!validTypeName(type) || slots.has(type))
+          throw new RPCError("invalid_argument", "invalid RPC schema vocabulary");
+        slots.set(type, slots.size);
+      }
+      this.types = names;
+      this.slots = slots;
+    }
+    this.identity = JSON.stringify(names);
   }
   encode(values: readonly RPCWireValue[]): Uint8Array {
     return encodeValues(values, this);
@@ -1214,25 +1253,12 @@ interface ResourceCompletion {
   result: Deferred<RPCFailure | undefined>;
 }
 
-export type RPCEndpointAction =
-  | { kind: "callObserved"; event: import("./types").RPCCallEvent }
-  | {
-      kind: "providerCall";
-      id: number;
-      provider: number;
-      resource?: number;
-      method: string;
-      arguments: RPCValue[];
-      encoded: Uint8Array;
-      valueTypes: readonly string[];
-      peer: { identity: string; attributes: Record<string, string> };
-      providerName: string;
-      metadata: Readonly<Record<string, string>>;
-      requestBytes: number;
-      timeoutMs?: number;
-    }
-  | { kind: "providerCancel"; id: number }
-  | { kind: "resourceClose"; id: number; resource: number };
+export type RPCEndpointAction = Extract<
+  RPCResponse,
+  {
+    kind: "callObserved" | "providerCall" | "providerCancel" | "resourceClose";
+  }
+>;
 
 export interface RPCEndpointOptions {
   observe?: boolean;
@@ -1984,16 +2010,6 @@ export class RPCEndpoint {
     };
   }
 
-  decodeClientValues(bindingId: number, payload: Uint8Array): RPCValue[] {
-    return this.decodeClientEncoded(bindingId, payload)
-      .values()
-      .map((value) =>
-        value.data.kind === "wireResource"
-          ? { type: value.type, data: { kind: "resource", value: value.data.value.objectId } }
-          : (value as RPCValue),
-      );
-  }
-
   decodeClientEncoded(bindingId: number, payload: Uint8Array): EncodedValues {
     const binding = this.outboundBindings.get(bindingId);
     if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
@@ -2020,23 +2036,6 @@ export class RPCEndpoint {
         }),
       )
       .bytes();
-  }
-
-  encodeClientValues(bindingId: number, values: readonly RPCValue[]): Uint8Array {
-    const binding = this.outboundBindings.get(bindingId);
-    if (!binding) throw new RPCError("unavailable", "RPC binding is closed");
-    return encodeValues(
-      values.map((value) => {
-        if (value.data.kind !== "resource") return value as WireValue;
-        if (typeof value.data.value !== "number")
-          throw new RPCError("invalid_argument", "invalid RPC resource identity");
-        const resource = this.clientResources.get(value.data.value);
-        if (!resource || resource.binding !== bindingId)
-          throw new RPCError("invalid_argument", "RPC resource belongs to another binding");
-        return { type: value.type, data: { kind: "wireResource", value: resource.reference } };
-      }),
-      binding.schema,
-    );
   }
 
   resolveClientReference(bindingId: number, reference: RPCResourceReference): number {
@@ -2511,16 +2510,6 @@ export class RPCEndpoint {
       method: resource === undefined ? method.id : method.name,
       encoded: arguments_.bytes(),
       valueTypes: binding.contract.valueTypes ?? [],
-      get arguments() {
-        return arguments_.values().map((value) =>
-          value.data.kind === "wireResource"
-            ? {
-                type: value.type,
-                data: { kind: "localResource" as const, value: value.data.value.objectId },
-              }
-            : (value as RPCValue),
-        );
-      },
       peer: { identity: "", attributes: {} },
       providerName: binding.providerName,
       metadata: { ...incoming.metadata },

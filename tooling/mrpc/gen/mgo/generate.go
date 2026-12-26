@@ -303,10 +303,7 @@ func (g *generator) providerMethod(owner string, method mrpc.Method) {
 
 func (g *generator) clientMethod(receiverType, receiver, owner string, method mrpc.Method, resource bool) {
 	method = g.BeginClientMethod(receiver, receiverType, method)
-	owned := false
-	for _, field := range method.Results {
-		owned = owned || g.IsResource(field.Type)
-	}
+	owned := !gen.FinalMethod(g.Catalog, owner, method.Name)
 	client := receiver + ".client"
 	if resource {
 		g.Line("\tif %s == nil || %s.resource == nil || %s.resource.ObjectID == 0 || %s.client == nil { err = __mrpc.NewError(\"not_found\", \"resource is closed\"); return }", receiver, receiver, receiver, receiver)
@@ -331,7 +328,7 @@ func (g *generator) clientMethod(receiverType, receiver, owner string, method mr
 	if owned {
 		ownership = "owned"
 	}
-	g.Line("\t%s, callErr := %s.CallEncoded(%s, %s, arguments, %t, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {", target, client, g.methodLiteral(owner, method.Name, resourceHash), receiverExpr, owned)
+	g.Line("\t%s, callErr := %s.CallEncoded(%s, %s, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {", target, client, g.methodLiteral(owner, method.Name, resourceHash), receiverExpr)
 	g.Line("\t\treturn %s.Invoke(%q,%q,mrpcContractID,%q,%q,lease,epoch,object,timeout,payload)", g.FFIAlias, rpc.FFIRoute, g.Catalog.Namespace+"::"+owner+"."+method.Name, resourceHash, ownership)
 	g.Line("\t})")
 	g.Line("\tif callErr != nil { err = callErr; return }")

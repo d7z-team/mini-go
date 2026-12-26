@@ -1,0 +1,43 @@
+package main
+
+import (
+	"rpc"
+	service "rpcfixture/generated/mgo/service"
+)
+
+func Main() int64 {
+	contract := service.LaboratoryContract()
+	var open, read rpc.Method
+	for _, method := range contract.Methods {
+		switch method.Name {
+			case "Open":
+				open = method
+			case "Read":
+				read = method
+		}
+	}
+	client := rpc.NewClient(contract, rpc.ClientOptions{})
+	defer client.Close()
+	args := []rpc.Value{{Type: "int64", Kind: "int", Signed: 42}}
+	accepted, err := client.Call(open, nil, args)
+	if err != nil {
+		panic(err)
+	}
+	pending, err := client.CallOwned(open, nil, args)
+	if err != nil {
+		panic(err)
+	}
+	defer pending.Discard()
+
+	// Read must complete while the second Open owns the only pending slot.
+	ref := []rpc.Value{accepted[0]}
+	_, err = client.CallOwned(read, nil, ref)
+	if code, _ := rpc.CodeOf(err); code != "invalid_argument" {
+		panic("unexpected read delivery status: " + code)
+	}
+	values, err := client.Call(read, nil, ref)
+	if err != nil {
+		panic(err)
+	}
+	return values[0].Signed
+}

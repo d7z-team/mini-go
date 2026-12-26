@@ -1,12 +1,12 @@
 package lower
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/d7z-team/mini-go/compiler/ast"
 	ir "github.com/d7z-team/mini-go/compiler/hir"
 	check "github.com/d7z-team/mini-go/compiler/semantic"
-	"github.com/d7z-team/mini-go/compiler/source"
 	"github.com/d7z-team/mini-go/compiler/types"
 )
 
@@ -41,21 +41,20 @@ func (l *lowerer) validateMapCompositeEntries(expr ast.Expression, keyType strin
 
 func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expression, bool) {
 	typ := l.resolveSourceTypePtr(expr.Type, scope)
-	composite, structured := l.semanticCompositeFact(expr)
-	if structured && composite.Type.Valid() && composite.TypeExact {
+	composite, ok := l.semanticCompositeFact(expr)
+	if !ok {
+		l.add("hirgen.composite.type", "missing composite literal type", expr.Span)
+		return ir.Expression{}, false
+	}
+	if composite.Type.Valid() && composite.TypeExact {
 		typ = l.formatSemanticType(composite.Type)
 	}
-	switch l.compositeKind(expr) {
-	case "array":
+	switch composite.Shape {
+	case types.Array, types.Slice:
 		return l.lowerArrayCompositeItems(expr, scope, typ)
-	case "map":
-		var keyType, valueType string
-		if structured {
-			keyType = l.formatSemanticType(composite.Key)
-			valueType = l.formatSemanticType(composite.Element)
-		} else {
-			keyType, valueType, _ = l.mapKeyValueTypes(typ)
-		}
+	case types.Map:
+		keyType := l.formatSemanticType(composite.Key)
+		valueType := l.formatSemanticType(composite.Element)
 		if !l.validateMapKeyComparable(keyType, expr.Span) {
 			return ir.Expression{}, false
 		}
@@ -75,11 +74,8 @@ func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expr
 			entries = append(entries, ir.MapEntry{Key: key, Value: value})
 		}
 		return ir.Expression{Kind: ir.ExprMap, Type: l.hirType(typ), Entries: entries}, true
-	case "struct":
-		literalFields := l.structLiteralFields(expr.Type, typ)
-		if structured {
-			literalFields = l.semanticStructLiteralFields(expr, composite)
-		}
+	case types.Struct:
+		literalFields := composite.Fields
 		unkeyed := len(expr.Items) != 0 && expr.Items[0].Key == nil
 		for _, item := range expr.Items {
 			if (item.Key == nil) != unkeyed {
@@ -92,19 +88,25 @@ func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expr
 				l.add("hirgen.composite.struct.field_count", "struct composite element count must match field count", expr.Span)
 				return ir.Expression{}, false
 			}
+			// Local literals evaluate even blank fields. Bind in source order
+			// before dropping their values. Package initialization skips them.
+			bind := scope != nil && scope.function != nil && scope.function.ID != moduleInitFunctionID &&
+				slices.ContainsFunc(literalFields, func(f types.Field) bool { return f.Name == "_" })
+			var lets []addressLet
 			values := make([]ir.FieldValue, 0, len(expr.Items))
 			for i, item := range expr.Items {
 				element := item.Value
 				field := literalFields[i]
-				if field.name == "" {
-					l.add("hirgen.composite.struct.field", "struct composite element requires a named field", field.span)
+				if field.Name == "" {
+					l.add("hirgen.composite.struct.field", "struct composite element requires a named field", element.Span)
 					return ir.Expression{}, false
 				}
-				if field.external && !isExported(field.name) {
-					l.add("hirgen.composite.struct.unexported", "cannot specify unexported field from another module", field.span)
+				if composite.External && !isExported(field.Name) {
+					l.add("hirgen.composite.struct.unexported", "cannot specify unexported field from another module", element.Span)
 					return ir.Expression{}, false
 				}
-				value, ok := l.lowerCompositeValueInType(element, field.typ, scope)
+				fieldType := l.formatSemanticType(field.Type)
+				value, ok := l.lowerCompositeValueInType(element, fieldType, scope)
 				if !ok {
 					return ir.Expression{}, false
 				}
@@ -112,16 +114,26 @@ func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expr
 					l.add("hirgen.composite.struct.value", "struct composite element must produce exactly one value", element.Span)
 					return ir.Expression{}, false
 				}
-				if field.name == "_" {
+				if bind {
+					local := l.newSyntheticLocal(scope, "composite", fieldType)
+					lets = append(lets, addressLet{local: local, value: value})
+					value = ir.Expression{Kind: ir.ExprLocal, Local: local}
+				}
+				if field.Name == "_" {
 					continue
 				}
-				values = append(values, ir.FieldValue{Name: field.name, Value: value})
+				values = append(values, ir.FieldValue{Name: field.Name, Value: value})
 			}
-			return ir.Expression{Kind: ir.ExprStruct, Type: l.hirType(typ), Fields: values}, true
+			return wrapAddressLets(ir.Expression{Kind: ir.ExprStruct, Type: l.hirType(typ), Fields: values}, lets), true
 		}
 		entries := expr.Items
 		if len(entries) == 0 {
-			fields := l.zeroStructFieldValues(literalFields)
+			fields := make([]ir.FieldValue, 0, len(literalFields))
+			for _, field := range literalFields {
+				if field.Name != "_" && field.Name != "" {
+					fields = append(fields, ir.FieldValue{Name: field.Name, Value: ir.Expression{Kind: ir.ExprZero, Type: l.hirType(l.formatSemanticType(field.Type))}})
+				}
+			}
 			return ir.Expression{Kind: ir.ExprStruct, Type: l.hirType(typ), Fields: fields}, true
 		}
 		for _, selection := range composite.Initializers {
@@ -131,7 +143,7 @@ func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expr
 		}
 		fields := make([]ir.FieldValue, 0, len(entries))
 		seen := map[string]struct{}{}
-		for _, entry := range entries {
+		for i, entry := range entries {
 			if entry.Key == nil || entry.Key.Kind != ast.ExprIdent || strings.TrimSpace(entry.Key.Name) == "" {
 				l.add("hirgen.composite.struct.field", "struct composite entry requires an identifier field key", expr.Span)
 				return ir.Expression{}, false
@@ -146,20 +158,16 @@ func (l *lowerer) lowerComposite(expr ast.Expression, scope *funcScope) (ir.Expr
 				return ir.Expression{}, false
 			}
 			seen[fieldName] = struct{}{}
-			field, ok := structLiteralFieldByName(literalFields, fieldName)
-			if !ok {
+			selection := composite.Initializers[i]
+			if len(selection.Index) != 1 {
 				l.add("hirgen.composite.struct.unknown", "struct composite field is not declared in literal type", entry.Key.Span)
 				return ir.Expression{}, false
 			}
-			if field.external && !isExported(field.name) {
-				l.add("hirgen.composite.struct.unexported", "cannot specify unexported field from another module", entry.Key.Span)
-				return ir.Expression{}, false
-			}
-			value, ok := l.lowerCompositeValueInType(entry.Value, field.typ, scope)
+			value, ok := l.lowerCompositeValueInType(entry.Value, l.formatSemanticType(selection.Type), scope)
 			if !ok {
 				return ir.Expression{}, false
 			}
-			fields = append(fields, ir.FieldValue{Name: field.name, Value: value})
+			fields = append(fields, ir.FieldValue{Name: fieldName, Value: value})
 		}
 		return ir.Expression{Kind: ir.ExprStruct, Type: l.hirType(typ), Fields: fields}, true
 	default:
@@ -226,123 +234,6 @@ func (l *lowerer) lowerPromotedComposite(expr ast.Expression, composite check.Co
 	result := assemble(composite.Type, nil)
 	result.Type = l.hirType(typ)
 	return wrapAddressLets(result, lets), true
-}
-
-func (l *lowerer) semanticStructLiteralFields(expr ast.Expression, info check.CompositeInfo) []structLiteralField {
-	out := make([]structLiteralField, 0, len(info.Fields))
-	declared := l.structDeclFields(expr.Type)
-	for i, field := range info.Fields {
-		variadic := field.Variadic
-		span := expr.Span
-		if i < len(declared) {
-			span = declared[i].Span
-		}
-		out = append(out, structLiteralField{
-			name: strings.TrimSpace(field.Name), typ: l.formatSemanticType(field.Type),
-			variadic: &variadic, span: span, external: info.External,
-		})
-	}
-	return out
-}
-
-type structLiteralField struct {
-	name     string
-	typ      string
-	variadic *bool
-	span     source.Span
-	external bool
-}
-
-func (l *lowerer) structLiteralFields(typ *ast.TypeExpr, canonical string) []structLiteralField {
-	if typ != nil && (typ.Kind == ast.TypeStruct || typeString(*typ) != "") {
-		fields := l.structDeclFields(typ)
-		if typ.Kind == ast.TypeStruct || len(fields) != 0 {
-			out := make([]structLiteralField, 0, len(fields))
-			for _, field := range fields {
-				var variadic *bool
-				if field.Type.Kind == ast.TypeFunc {
-					value := astFunctionTypeVariadic(field.Type)
-					variadic = &value
-				}
-				out = append(out, structLiteralField{
-					name:     l.structFieldName(field),
-					typ:      l.resolveSourceType(field.Type),
-					variadic: variadic,
-					span:     field.Span,
-				})
-			}
-			return out
-		}
-	}
-	if export, ok := l.importedTypeInfo(canonical); ok {
-		out := make([]structLiteralField, 0, len(export.Fields))
-		external := strings.TrimSpace(export.ModulePath) != "" && strings.TrimSpace(export.ModulePath) != l.modulePath
-		for _, field := range export.Fields {
-			variadic := field.Variadic
-			out = append(out, structLiteralField{
-				name:     strings.TrimSpace(field.Name),
-				typ:      l.resolveType(field.Type),
-				variadic: &variadic,
-				external: external,
-			})
-		}
-		return out
-	}
-	view, ok := l.typeView(canonical)
-	if !ok || view.Shape() != types.Struct {
-		return nil
-	}
-	fields, ok := view.StructFields()
-	if !ok {
-		return nil
-	}
-	out := make([]structLiteralField, 0, len(fields))
-	for _, field := range fields {
-		out = append(out, structLiteralField{
-			name: strings.TrimSpace(field.Name),
-			typ:  l.resolveType(l.typeRefString(field.Type)),
-		})
-	}
-	return out
-}
-
-func (l *lowerer) zeroStructFieldValues(fields []structLiteralField) []ir.FieldValue {
-	values := make([]ir.FieldValue, 0, len(fields))
-	for _, field := range fields {
-		if field.name == "" || field.name == "_" {
-			continue
-		}
-		values = append(values, ir.FieldValue{
-			Name:  field.name,
-			Value: ir.Expression{Kind: ir.ExprZero, Type: l.hirType(field.typ)},
-		})
-	}
-	return values
-}
-
-func structLiteralFieldByName(fields []structLiteralField, name string) (structLiteralField, bool) {
-	for _, field := range fields {
-		if field.name == name {
-			return field, true
-		}
-	}
-	return structLiteralField{}, false
-}
-
-func (l *lowerer) structDeclFields(typ *ast.TypeExpr) []ast.Field {
-	if typ == nil {
-		return nil
-	}
-	structType := *typ
-	if typ.Kind != ast.TypeStruct {
-		if decl, ok := l.typeDeclFor(l.resolveSourceType(*typ)); ok {
-			structType = decl
-		}
-	}
-	if structType.Kind != ast.TypeStruct {
-		return nil
-	}
-	return structType.Fields
 }
 
 type arrayAssignment struct {

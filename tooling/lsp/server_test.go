@@ -63,7 +63,7 @@ func TestProtocolServerSelectsWorkspaceRoot(t *testing.T) {
 			var roots []string
 			server := NewProtocolServer(func(_ context.Context, options WorkspaceOptions) (Workspace, error) {
 				roots = append(roots, options.Root)
-				return Workspace{RootPath: options.Root, ModulePath: "example", Sources: set}, nil
+				return Workspace{RootPath: options.Root, ModulePath: "example", Sources: set, Documents: set}, nil
 			})
 			params := &protocol.InitializeParams{}
 			if tc.folders != nil {

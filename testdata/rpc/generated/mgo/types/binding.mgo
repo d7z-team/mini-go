@@ -895,7 +895,7 @@ func (r *Counter) Add(arg0 int64) (out0 int64, err error) {
 		err = encodeErr
 		return
 	}
-	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Final: true}, r.resource, arguments, false, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
+	__mrpcResult, callErr := r.client.CallEncoded(__mrpc.Method{ID: "conformance.types.v1::Counter.Add", Service: "conformance.types.v1::Counter", Name: "Add", ContractHash: mrpcContractID, ResourceTypeHash: "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", Final: true}, r.resource, arguments, func(lease uint64, epoch uint64, object uint64, timeout int64, payload []byte) ([]byte, string, int) {
 		return __mffi.Invoke("minigo.mrpc/v1", "conformance.types.v1::Counter.Add", mrpcContractID, "d0d20e01f037a917b4cc1df7edb954c000f4d4f1c8890753271a7c5101b72641", "data", lease, epoch, object, timeout, payload)
 	})
 	if callErr != nil {

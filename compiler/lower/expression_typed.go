@@ -51,11 +51,28 @@ func (l *lowerer) lowerExpressionInTypeOptions(expr ast.Expression, targetType s
 	if lowered, handled, ok := l.lowerUntypedConstInterfaceDefault(expr, targetType, scope); handled {
 		return lowered, ok
 	}
-	if targetType == "Any" {
-		if raw, sourceType, ok := l.constValue(expr, scope); ok {
+	if targetType != "" {
+		before := len(l.diagnostics)
+		raw, sourceType, constant := l.constValue(expr, scope)
+		if len(l.diagnostics) != before {
+			return ir.Expression{}, false
+		}
+		if constant && targetType == "Any" {
 			literal := ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(sourceType), Value: raw}
 			return ir.Expression{Kind: ir.ExprConvert, Type: l.hirType("Any"), Operand: &literal}, true
 		}
+		if constant {
+			if !l.constRepresentabilityTarget(targetType) {
+				return l.lowerExpression(expr, scope)
+			}
+			converted, typ, ok := l.convertTypedConstValue(raw, sourceType, targetType, expr.Span)
+			if !ok {
+				return ir.Expression{}, false
+			}
+			return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(typ), Value: converted}, true
+		}
+	}
+	if targetType == "Any" {
 		lowered, ok := l.lowerExpression(expr, scope)
 		if !ok {
 			return ir.Expression{}, false
@@ -67,19 +84,6 @@ func (l *lowerer) lowerExpressionInTypeOptions(expr ast.Expression, targetType s
 			return lowered, true
 		}
 		return ir.Expression{Kind: ir.ExprConvert, Type: l.hirType("Any"), Operand: &lowered}, true
-	}
-	if targetType != "" && targetType != "Any" {
-		raw, sourceType, ok := l.constValue(expr, scope)
-		if ok {
-			if !l.constRepresentabilityTarget(targetType) {
-				return l.lowerExpression(expr, scope)
-			}
-			converted, typ, ok := l.convertTypedConstValue(raw, sourceType, targetType, expr.Span)
-			if !ok {
-				return ir.Expression{}, false
-			}
-			return ir.Expression{Kind: ir.ExprLiteral, Type: l.hirType(typ), Value: converted}, true
-		}
 	}
 	if targetType != "" && l.semantic != nil && expr.Kind == ast.ExprBinary && !isEqualityOperator(expr.Operator) && !isOrderedComparisonOperator(expr.Operator) && !isLogicalOperator(expr.Operator) && expr.Left != nil && expr.Right != nil {
 		info, found := l.semantic.Exprs[expr.NodeID]
@@ -131,9 +135,10 @@ func (l *lowerer) lowerUntypedConstInterfaceDefault(expr ast.Expression, targetT
 	if !l.untypedConstExpression(expr, scope) {
 		return ir.Expression{}, false, false
 	}
+	before := len(l.diagnostics)
 	raw, sourceType, ok := l.constValue(expr, scope)
 	if !ok {
-		return ir.Expression{}, false, false
+		return ir.Expression{}, len(l.diagnostics) != before, false
 	}
 	defaultType := defaultUntypedConstType(sourceType, raw)
 	if defaultType == "" || defaultType == "Any" {

@@ -4,14 +4,12 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
-	"math"
-	"strings"
 	"unicode/utf8"
 )
 
 func validateCallValues(values []Value, encoded *EncodedValues, limits Limits) error {
 	if encoded == nil {
-		return validateValues(values, limits)
+		return validateValues(values, limits, false)
 	}
 	if encoded.schema == nil || len(encoded.data) == 0 {
 		return errors.New("RPC encoded values are uninitialized")
@@ -116,9 +114,7 @@ func (v *EncodedValues) MapResources(mapRef func(ResourceRef) (ResourceRef, erro
 		}
 		out.data = append(out.data, v.data[last:resource.start]...)
 		start := len(out.data)
-		out.Uint(ref.Epoch)
-		out.Uint(ref.ObjectID)
-		out.String(ref.TypeHash)
+		out.resourceRef(ref)
 		refs = append(refs, encodedResource{start: start, end: len(out.data), ref: ref})
 		last = resource.end
 	}
@@ -201,28 +197,21 @@ func (s *Schema) scanEncoded(data []byte, target *Schema) (*EncodedValues, error
 		if depth > owner.limits.MaxValueDepth || values.elements > owner.limits.MaxValueElements {
 			return fmt.Errorf("%w: encoded structure", errValueLimit)
 		}
-		typ, err := d.valueType()
-		if err != nil || typ == "" {
-			return errors.New("invalid RPC encoded type")
-		}
-		if expected != "" && typ != expected {
-			return errors.New("RPC encoded element type mismatch")
-		}
-		kindStart := d.offset
-		kind, err := d.Uint()
-		if err != nil || kind > uint64(ValueResource) {
-			return errors.New("invalid RPC encoded kind")
+		var h valueHeader
+		err := d.readValueHeader(expected, &h)
+		if err != nil {
+			return err
 		}
 		if out != nil {
 			if out.types == nil {
-				if len(typ)+rawPrefix(len(typ)) > owner.limits.MaxMessageBytes-len(out.data) {
+				if len(h.typ)+rawPrefix(len(h.typ)) > owner.limits.MaxMessageBytes-len(out.data) {
 					return fmt.Errorf("%w: encoded type bytes", errValueLimit)
 				}
-				out.String(typ)
+				out.String(h.typ)
 			} else {
-				slot, ok := out.types[typ]
+				slot, ok := out.types[h.typ]
 				if !ok {
-					return fmt.Errorf("RPC type %q is not bound", typ)
+					return fmt.Errorf("RPC type %q is not bound", h.typ)
 				}
 				out.Uint(slot)
 			}
@@ -230,139 +219,80 @@ func (s *Schema) scanEncoded(data []byte, target *Schema) (*EncodedValues, error
 				return fmt.Errorf("%w: encoded type bytes", errValueLimit)
 			}
 		}
-		if typ == "bytestring" && kind != uint64(ValueBytes) || typ == "string" && kind != uint64(ValueString) {
-			return errors.New("invalid RPC string kind")
-		}
-		if kind == uint64(ValueNil) {
-			return copyThrough(kindStart)
-		}
-		if kind == uint64(ValueResource) {
-			if depth != 0 {
-				return errors.New("RPC resource must be top-level")
-			}
+		switch h.kind {
+		case ValueResource:
 			start := d.offset
-			ref := ResourceRef{}
-			ref.Epoch, err = d.Uint()
-			if err == nil {
-				ref.ObjectID, err = d.Uint()
-			}
-			if err == nil {
-				ref.TypeHash, err = d.String()
-			}
-			if err != nil || validateResourceRef(ref) != nil || typ != ref.TypeHash {
-				return fmt.Errorf("invalid RPC encoded resource type %q identity %+v: %v", typ, ref, err)
+			ref, err := d.valueResource(h.typ, depth)
+			if err != nil {
+				return err
 			}
 			mappedStart := start
 			if out != nil {
-				mappedStart = len(out.data) + start - kindStart
+				mappedStart = len(out.data) + start - h.kindStart
 			}
 			values.resources = append(values.resources, encodedResource{
 				start: mappedStart, end: mappedStart + d.offset - start, ref: ref,
 			})
-			return copyThrough(kindStart)
-		}
-		var valid bool
-		switch ValueKind(kind) {
 		case ValueBool:
-			valid = typ == "bool"
 			_, err = d.Bool()
-		case ValueInt:
-			var number int64
-			number, err = d.Int()
-			switch typ {
-			case "int8", "int16", "int32", "int64":
-				valid = true
-			default:
-				valid = strings.Contains(typ, ".") && validateValueShape(typ, number) == nil
-			}
 		case ValueUint:
-			valid = typ == "uint8" || typ == "uint16" || typ == "uint32" || typ == "uint64"
 			_, err = d.Uint()
 		case ValueFloat:
-			valid = typ == "float32" || typ == "float64"
 			_, err = d.fixed(8)
 		case ValueComplex:
-			valid = typ == "complex64" || typ == "complex128"
 			_, err = d.fixed(16)
 		case ValueString:
-			valid = typ == "string"
 			var text []byte
 			text, err = d.rawView()
 			if err == nil && !utf8.Valid(text) {
 				err = errors.New("invalid RPC UTF-8 string")
 			}
 		case ValueBytes:
-			valid = typ == "[]uint8" || typ == "bytestring"
 			_, err = d.rawView()
 		case ValueSlice, ValueMap, ValueStruct, ValueOptional:
-			keyType, elemType := "", ""
-			switch ValueKind(kind) {
-			case ValueSlice:
-				valid = strings.HasPrefix(typ, "[]") && typ != "[]uint8"
-				if valid {
-					elemType = typ[2:]
-				}
-			case ValueMap:
-				if strings.HasPrefix(typ, "map[") {
-					keyType, elemType, valid = rpcMapTypes(typ)
-				}
-			case ValueOptional:
-				valid = strings.HasPrefix(typ, "optional[") && strings.HasSuffix(typ, "]")
-				if valid {
-					elemType = typ[len("optional[") : len(typ)-1]
-				}
-			case ValueStruct:
-				valid = validateValueShape(typ, []Field{}) == nil
-			}
-			if !valid {
-				break
-			}
 			children := uint64(1)
-			if ValueKind(kind) != ValueOptional {
+			if h.kind != ValueOptional {
 				children, err = d.Uint()
 			}
-			if err != nil || children > uint64(owner.limits.MaxValueElements-values.elements) || children > uint64(d.Remaining()) {
+			width := 1
+			if h.kind == ValueMap {
+				width = 2
+			}
+			if err != nil || children > uint64((owner.limits.MaxValueElements-values.elements)/width) || children > uint64(d.Remaining()/(2*width)) {
 				return errors.New("invalid RPC encoded child count")
 			}
-			if err := copyThrough(kindStart); err != nil {
+			if err := copyThrough(h.kindStart); err != nil {
 				return err
 			}
-			var fields map[uint64]bool
-			if ValueKind(kind) == ValueStruct {
-				fields = make(map[uint64]bool)
+			var fields map[uint32]bool
+			if h.kind == ValueStruct {
+				fields = make(map[uint32]bool)
 			}
 			for i := uint64(0); i < children; i++ {
 				if fields != nil {
 					start := d.offset
-					id, readErr := d.Uint()
-					if readErr != nil || id == 0 || id > math.MaxUint32 || fields[id] {
-						return errors.New("invalid RPC encoded field ID")
+					if _, err := d.fieldID(fields); err != nil {
+						return err
 					}
-					fields[id] = true
 					if err := copyThrough(start); err != nil {
 						return err
 					}
 				}
-				if ValueKind(kind) == ValueMap {
-					if err = visit(depth+1, keyType); err != nil {
+				if h.kind == ValueMap {
+					if err = visit(depth+1, h.key); err != nil {
 						return err
 					}
 				}
-				if err = visit(depth+1, elemType); err != nil {
+				if err = visit(depth+1, h.elem); err != nil {
 					return err
 				}
 			}
 			return nil
-		default:
-			valid = false
 		}
 		if err != nil {
 			return err
 		}
-		if !valid {
-			return errors.New("RPC encoded type and kind mismatch")
-		}
-		return copyThrough(kindStart)
+		return copyThrough(h.kindStart)
 	}
 	for i := 0; i < int(count); i++ {
 		if err := visit(0, ""); err != nil {
@@ -414,6 +344,10 @@ func (w *ValueEncoder) Begin(typ string, kind ValueKind) bool {
 		return false
 	}
 	if w.wire.types == nil {
+		if !validTypeName(typ) {
+			w.err = errors.New("invalid RPC type name")
+			return false
+		}
 		w.String(typ)
 	} else {
 		slot, ok := w.wire.types[typ]
@@ -605,7 +539,12 @@ func (d *ValueDecoder) Bytes() []byte {
 }
 
 func (d *ValueDecoder) Resource() ResourceRef {
-	return ResourceRef{Epoch: d.Uint(), ObjectID: d.Uint(), TypeHash: d.String()}
+	if d.err != nil {
+		return ResourceRef{}
+	}
+	var ref ResourceRef
+	ref, d.err = d.wire.resourceRef()
+	return ref
 }
 
 func (d *ValueDecoder) Count() int {

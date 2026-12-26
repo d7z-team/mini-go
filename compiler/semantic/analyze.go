@@ -336,7 +336,6 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 		return
 	}
 	a.resolvePackageTypeDependencies(program)
-	a.validateEmbeddedFieldTypes(&program)
 	for i := range program.Files {
 		file := &program.Files[i]
 		fileScope := a.files[file.Path]
@@ -348,6 +347,7 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 			a.prepareShape(decl, fileScope)
 		}
 	}
+	a.bindEmbeddedInstances()
 	for _, kind := range []ast.DeclKind{ast.DeclConst, ast.DeclInstruction, ast.DeclVar, ast.DeclFunc} {
 		for i := range program.Files {
 			file := &program.Files[i]
@@ -360,20 +360,6 @@ func (a *analyzer) analyzeFiles(program ast.Program) {
 			}
 		}
 	}
-}
-
-func (a *analyzer) validateEmbeddedFieldTypes(program *ast.Program) {
-	ast.WalkTypes(program, func(typ *ast.TypeExpr) {
-		if typ.Kind != ast.TypeStruct {
-			return
-		}
-		for i := range typ.Fields {
-			field := &typ.Fields[i]
-			if strings.TrimSpace(field.Name) == "" && !a.validEmbeddedFieldType(field.Type, false) {
-				a.addDiagnostic("semantic.struct.embed.invalid", "embedded field must be a named type or pointer to a named non-pointer type", field.Span)
-			}
-		}
-	})
 }
 
 // Named type references are bound ahead of their shapes. Interface embedding

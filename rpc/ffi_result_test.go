@@ -9,14 +9,14 @@ import (
 )
 
 func TestFFIResourceReplyOwnership(t *testing.T) {
-	for _, operation := range []string{"call", "call_owned"} {
+	for _, transport := range []string{"bytes", "import"} {
 		for _, remote := range []bool{false, true} {
 			for _, disposition := range []string{"consume", "discard", "shutdown"} {
 				name := "local"
 				if remote {
 					name = "remote"
 				}
-				name = operation + "/" + name + "/" + disposition
+				name = transport + "/" + name + "/" + disposition
 				t.Run(name, func(t *testing.T) {
 					ctx := context.Background()
 					method := Method{ID: "example::Files.Open", Service: "example::Files", Name: "Open", ContractHash: testContractHash}
@@ -49,13 +49,13 @@ func TestFFIResourceReplyOwnership(t *testing.T) {
 					replies := make(chan ffi.Result, 1)
 					complete := func(reply ffi.Result) { replies <- reply }
 					var call ffi.Call
-					if operation == "call_owned" {
+					if transport == "import" {
 						call, err = session.StartImport(ctx, ffi.Invocation{
 							Import: ffi.Import{Route: FFIRoute, Name: method.ID, ContractHash: method.ContractHash, Ownership: "owned"},
 							Lease:  id, Payload: payload,
 						}, complete)
 					} else {
-						request := ffiRequest{Version: FFIProtocol, Operation: operation, Lease: id, Method: method, Payload: payload}
+						request := ffiRequest{Version: FFIProtocol, Operation: "call_owned", Lease: id, Method: method, Payload: payload}
 						call, err = session.Start(ctx, ffi.Request{Route: FFIRoute, Payload: encodeFFIRequest(request)}, complete)
 					}
 					if err != nil {
@@ -64,7 +64,7 @@ func TestFFIResourceReplyOwnership(t *testing.T) {
 					result := <-replies
 					call.Cancel()
 					response, err := decodeFFIResponse(result.Payload)
-					if err != nil || response.Code != "" || result.Discard == nil {
+					if err != nil || response.Code != "" || response.RequestID == 0 || result.Discard == nil {
 						t.Fatalf("call = %#v, %v", response, err)
 					}
 					if disposition == "shutdown" {
@@ -79,14 +79,9 @@ func TestFFIResourceReplyOwnership(t *testing.T) {
 						result.Discard()
 						session.workers.Wait()
 					} else {
-						if operation == "call_owned" {
-							if response.RequestID == 0 {
-								t.Fatal("pending result has no decision credential")
-							}
-							accepted := invokeFFI(ctx, t, session, ffiRequest{Operation: "accept_result", Lease: id, RequestID: response.RequestID})
-							if accepted.Code != "" {
-								t.Fatalf("accept: %+v", accepted)
-							}
+						accepted := invokeFFI(ctx, t, session, ffiRequest{Operation: "accept_result", Lease: id, RequestID: response.RequestID})
+						if accepted.Code != "" {
+							t.Fatalf("accept: %+v", accepted)
 						}
 						if resource.closes.Load() != 0 {
 							t.Fatal("consumed result lost its resource")
@@ -108,6 +103,9 @@ func TestFFIResourceReplyOwnership(t *testing.T) {
 					if resource.closes.Load() != 1 {
 						t.Fatal("shutdown closed the resource twice")
 					}
+					if len(session.results) != 0 || session.decidingResults != 0 || session.resultBytes != 0 {
+						t.Fatalf("pending after shutdown: %d results, %d decisions, %d bytes", len(session.results), session.decidingResults, session.resultBytes)
+					}
 				})
 			}
 		}
@@ -119,7 +117,12 @@ func TestFFIPendingResultsHaveBoundedLeaseOwnership(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
 			method := Method{ID: "example::Service.Call", Service: "example::Service", Name: "Call", ContractHash: testContractHash}
-			provider := newTestProvider(t, method, func(context.Context, []Value) ([]Value, error) { return nil, nil })
+			data := Method{ID: "example::Service.Read", Service: method.Service, Name: "Read", ContractHash: testContractHash, Final: true}
+			handler := func(context.Context, []Value) ([]Value, error) { return nil, nil }
+			provider, err := NewProvider(MethodBinding{Method: method, Invoke: handler}, MethodBinding{Method: data, Invoke: handler})
+			if err != nil {
+				t.Fatal(err)
+			}
 			binder, err := NewLocalBinder(LocalBinderOptions{}, provider)
 			if err != nil {
 				t.Fatal(err)
@@ -129,7 +132,7 @@ func TestFFIPendingResultsHaveBoundedLeaseOwnership(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer session.Close()
-			first, err := session.open(ctx, testContract(method), BindOptions{})
+			first, err := session.open(ctx, testContract(method, data), BindOptions{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -152,6 +155,12 @@ func TestFFIPendingResultsHaveBoundedLeaseOwnership(t *testing.T) {
 			}
 			if full := invokeFFI(ctx, t, session, request); full.Code != CodeResourceExhausted {
 				t.Fatalf("pending limit: %+v", full)
+			}
+			if name == "count" {
+				final := invokeFFI(ctx, t, session, ffiRequest{Operation: "call_data", Lease: first, Method: data, Payload: payload})
+				if final.Code != "" || final.RequestID != 0 {
+					t.Fatalf("data call with full pending queue: %+v", final)
+				}
 			}
 			foreign := invokeFFI(ctx, t, session, ffiRequest{Operation: "discard_result", Lease: second, RequestID: result.RequestID})
 			if foreign.Code != CodeInvalidArgument {

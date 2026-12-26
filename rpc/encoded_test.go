@@ -213,6 +213,8 @@ func FuzzEncodedValues(f *testing.F) {
 	}
 	f.Add([]byte{1, 0, 6, 2, 'o', 'k'})
 	f.Add([]byte{0})
+	f.Add([]byte{1, 2, 10, 2, 2, 0, 6, 1, 'z', 1, 0, 6, 1, 'a'}) // fields in reverse ID order
+	f.Add([]byte{1, 2, 10, 2, 1, 0, 6, 0, 1, 0, 6, 0})           // repeated field ID
 	for _, value := range []Value{
 		{Type: "map[string]int64", Data: []MapEntry{{Key: Value{Type: "string", Data: "key"}, Value: Value{Type: "int64", Data: int64(-1)}}}},
 		{Type: "optional[int64]", Data: Value{Type: "int64", Data: int64(42)}},
@@ -225,34 +227,32 @@ func FuzzEncodedValues(f *testing.F) {
 		}
 		f.Add(data)
 	}
+	generic, err := NewSchema(nil, Limits{MaxMessageBytes: 16384, MaxValueElements: 128, MaxValueDepth: 8})
+	if err != nil {
+		f.Fatal(err)
+	}
 	f.Fuzz(func(t *testing.T, data []byte) {
 		encoded, err := schema.Parse(data)
+		values, decodeErr := schema.Decode(data)
+		if (err == nil) != (decodeErr == nil) {
+			t.Fatalf("parse = %v, decode = %v", err, decodeErr)
+		}
 		if err != nil {
-			if _, err := schema.Parse([]byte{0}); err != nil {
-				t.Fatal(err)
-			}
 			return
 		}
-		values, err := encoded.Values()
-		if err != nil {
-			t.Fatal(err)
-		}
-		again, err := schema.EncodeValues(values)
-		if err != nil {
-			t.Fatal(err)
-		}
-		decoded, err := again.Values()
-		if err != nil || !reflect.DeepEqual(values, decoded) {
-			t.Fatalf("roundtrip %#v / %v", decoded, err)
-		}
-		generic, _ := NewSchema(nil, Limits{MaxMessageBytes: 16384, MaxValueElements: 128, MaxValueDepth: 8})
 		converted, err := generic.Convert(encoded)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := generic.Parse(converted.Bytes()); err != nil {
+		inline, err := generic.Parse(converted.Bytes())
+		if err != nil {
 			t.Fatal(err)
 		}
+		decoded, err := inline.Values()
+		if err != nil || !reflect.DeepEqual(values, decoded) {
+			t.Fatalf("converted values = %#v, want %#v, err: %v", decoded, values, err)
+		}
+		requireCanonicalRoundTrip(t, schema, values)
 	})
 }
 

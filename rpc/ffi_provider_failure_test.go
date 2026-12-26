@@ -10,19 +10,23 @@ func TestGuestResultExportFailureReleasesAll(t *testing.T) {
 	for available := 0; available < 3; available++ {
 		t.Run(strconv.Itoa(available), func(t *testing.T) {
 			method := Method{ID: "audit::Service.Open", Service: "audit::Service", Name: "Open", ContractHash: testContractHash}
-			guest := &ffiProvider{events: make(chan ffiProviderEvent, 8), done: make(chan struct{})}
+			guest := &ffiProvider{schema: testRouteSchema(t), events: make(chan ffiProviderEvent, 8), done: make(chan struct{})}
 			provider := newTestProvider(t, method, func(ctx context.Context, _ []Value) ([]Value, error) {
-				result, err := guest.providerResult(ctx, ffiProviderOutcome{values: []Value{
+				encoded, err := guest.schema.EncodeValues([]Value{
 					{Type: testResourceHash, Resource: &ResourceRef{Epoch: 1, ObjectID: 1, TypeHash: testResourceHash}},
 					{Type: testResourceHash, Resource: &ResourceRef{Epoch: 1, ObjectID: 11, TypeHash: testResourceHash}},
 					{Type: testResourceHash, Resource: &ResourceRef{Epoch: 1, ObjectID: 11, TypeHash: testResourceHash}},
 					{Type: testResourceHash, Resource: &ResourceRef{Epoch: 1, ObjectID: 12, TypeHash: testResourceHash}},
 					{Type: testResourceHash, Resource: &ResourceRef{Epoch: 1, ObjectID: 13, TypeHash: testResourceHash}},
-				}})
+				})
 				if err != nil {
 					return nil, err
 				}
-				return result.Values, nil
+				result, err := guest.providerResult(ctx, ffiProviderOutcome{encoded: encoded})
+				if err != nil {
+					return nil, err
+				}
+				return result.Encoded.Values()
 			})
 			binder, err := NewLocalBinder(LocalBinderOptions{Limits: Limits{MaxResources: 3}}, provider)
 			if err != nil {
